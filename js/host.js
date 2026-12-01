@@ -33,9 +33,7 @@ $("#btn-login").onclick = async () => {
   try { await signInWithEmailAndPassword(auth, $("#in-email").value.trim(), $("#in-pass").value); }
   catch (e) { $("#err-login").textContent = "Sai email hoặc mật khẩu."; console.error(e); }
 };
-$("#in-pass").addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.isComposing) $("#btn-login").click();
-});
+$("#in-pass").onkeydown = (e) => e.key === "Enter" && $("#btn-login").click();
 $("#btn-logout").onclick = () => signOut(auth);
 
 // ======================= QUẢN LÝ PHIÊN =======================
@@ -343,8 +341,8 @@ async function ensureHostScene(a) {
   if (!scene) { scene = await loadScene(a.sceneId); scene.mount($("#h-scene"), { lite: false }); }
   // Đồng bộ Before/After theo trạng thái công bố (B vẫn đổi tay được)
   const rev = isRevealed();
-  if (a.id !== lastSceneAct) { lastSceneAct = a.id; lastRev = null; scene.setCamera("corner"); }
-  if (rev !== lastRev) { lastRev = rev; scene.setAfter(rev); if (rev) scene.setCamera("hotzone"); }
+  if (a.id !== lastSceneAct) { lastSceneAct = a.id; lastRev = null; }
+  if (rev !== lastRev) { lastRev = rev; scene.setAfter(rev); setTimeout(() => scene.setCamera(rev ? "hotzone" : "corner"), 400); } // chờ khung 3D đổi kích thước xong
 }
 
 function renderStage() {
@@ -364,7 +362,7 @@ function renderStage() {
   if (key === lastRenderKey) return;
   lastRenderKey = key;
   const main = $("#stage-main");
-  if (sess.ended) { main.innerHTML = `<div class="stage-center"><div class="big-emoji">🎉</div><h1>Cảm ơn mọi người đã tham gia!</h1><p class="muted">${esc(sess.title)}</p></div>`; return; }
+  if (sess.ended) { $("#v-stage").classList.remove("has-wall"); main.innerHTML = `<div class="stage-center"><div class="big-emoji">🎉</div><h1>Cảm ơn mọi người đã tham gia!</h1><p class="muted">${esc(sess.title)}</p></div>`; return; }
   if (!a) return;
 
   const counts = a.mc ? a.mc.options.map((_, i) => resp.filter(r => r.choice === i).length) : [];
@@ -384,8 +382,11 @@ function renderStage() {
   const note = rev && a.revealNote ? `<div class="action-card">${esc(a.revealNote)}</div>` : "";
   const waiting = sess.voting === "idle" ? `<div class="hint-line">Bấm <kbd>→</kbd> để mở trả lời · ${a.timerSec || DEFAULT_TIMER}s</div>` : "";
 
+  const nText = resp.filter(r => r.text).length;
+  $("#v-stage").classList.toggle("has-wall", a.type === "case3d" && !!a.open && rev);
+  const openMini = a.open && !rev ? `<div class="open-mini">✍️ <b>${nText}</b> ý kiến cho câu “${esc(a.open.question)}” – hiển thị khi công bố</div>` : "";
   main.innerHTML = a.type === "case3d"
-    ? `<div class="stage-side glass"><div class="tiny muted">${esc(sess.title)}</div><h1 class="stage-title">${esc(a.title)}</h1>${kpi}${mcHtml}${note}${waiting}</div>${a.open ? `<div class="stage-right glass">${openHtml}</div>` : ""}`
+    ? `<div class="stage-side glass"><div class="tiny muted">${esc(sess.title)} · Câu ${sess.currentIndex + 1}</div><h1 class="stage-title">${esc(a.title)}</h1>${kpi}${mcHtml}${openMini}${note}${waiting}</div>${a.open && rev ? `<div class="stage-right glass">${openHtml}</div>` : ""}`
     : `<div class="stage-card"><div class="tiny muted">${esc(sess.title)} · Câu ${sess.currentIndex + 1}</div><h1 class="stage-title">${esc(a.title)}</h1>${mcHtml}${note}${openHtml}${waiting}</div>`;
   main.querySelectorAll(".hide-btn").forEach(b => b.onclick = () => { hidden.add(b.dataset.id); localStorage.setItem("hide_" + code, JSON.stringify([...hidden])); lastRenderKey = ""; renderStage(); });
 }
@@ -443,8 +444,10 @@ function armToolbar() {
   $("#join-box").onclick = () => $("#qr-full").classList.remove("hidden");
   $("#qr-full").onclick = () => $("#qr-full").classList.add("hidden");
   $("#tb-fs").onclick = toggleFs;
+  $("#tb-panels").onclick = togglePanels;
   $("#tb-settings").onclick = () => { document.body.style.cursor = ""; if (document.fullscreenElement) document.exitFullscreen(); openDash(); };
 }
+function togglePanels() { const on = $("#v-stage").classList.toggle("panels-off"); $("#tb-panels").textContent = on ? "▣ Hiện bảng" : "▣ Ẩn bảng"; }
 function toggleFs() { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.(); }
 
 document.addEventListener("keydown", (e) => {
@@ -458,6 +461,7 @@ document.addEventListener("keydown", (e) => {
   else if (k === "q") $("#qr-full").classList.toggle("hidden");
   else if (k === "escape") $("#qr-full").classList.add("hidden");
   else if (k === "f") toggleFs();
+  else if (k === "h") togglePanels();
   else if (/^[1-4]$/.test(k) && scene) scene.setCamera(scene.presets[+k - 1]);
 });
 

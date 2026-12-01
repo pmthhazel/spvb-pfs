@@ -1495,10 +1495,17 @@
       if (hotzoneBeforeGroup) hotzoneBeforeGroup.visible = !isPfsInstalled;
       if (hotzoneAfterGroup) hotzoneAfterGroup.visible = isPfsInstalled;
     }
+    // Khung hình hẹp/dọc (cột câu hỏi, điện thoại) → lùi camera ra để vẫn thấy trọn khu vực
+    function setCameraFit(key) {
+      setCameraPreset(key);
+      const aspect = camera ? camera.aspect : 1.78;
+      const k = Math.min(1.6, Math.max(1, 1.45 / aspect));
+      if (k > 1) { const off = camTargetPos.clone().sub(camTargetLook).multiplyScalar(k); camTargetPos.copy(camTargetLook).add(off); }
+    }
     window.PFSScene = {
       mounted: () => !!mountedEl,
-      mount: (el, opts) => { if (!mountedEl) init3DScene(el, opts); },
-      setAfter, setCamera: setCameraPreset, isAfter: () => isPfsInstalled,
+      mount: (el, opts) => { if (!mountedEl) { init3DScene(el, opts); setCameraFit('corner'); camera.position.copy(camTargetPos); } },
+      setAfter, setCamera: setCameraFit, isAfter: () => isPfsInstalled,
       presets: Object.keys(CAMERA_PRESETS)
     };
 })();

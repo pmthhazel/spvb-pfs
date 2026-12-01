@@ -149,3 +149,35 @@ kbd{background:#f1f5f9;border:1px solid #cbd5e1;border-bottom-width:2px;border-r
 .toolbar .tb-main{background:var(--blue);color:#fff;min-width:130px} .toolbar .tb-main:hover{background:#0052a3!important}
 .tb-status{color:#94a3b8;font-size:12px;font-weight:700;padding:0 10px;white-space:nowrap}
 .tb-help{color:#64748b;padding:0 8px;cursor:help}
+
+/* ---------- Bố cục Case 3D trên màn BTC: cột câu hỏi bên trái, 3D chiếm phần còn lại ---------- */
+#v-stage{--sideW:clamp(340px,29vw,440px)}
+#v-stage.with-scene .stage-scene{left:calc(var(--sideW) + 28px);transition:left .3s}
+#v-stage.with-scene .stage-main{inset:0}
+#v-stage.with-scene .join-box{width:var(--sideW);padding:8px 12px 8px 8px}
+#v-stage.with-scene .qr-small{width:76px;height:76px;flex-shrink:0}
+#v-stage.with-scene .join-url{font-size:12px;max-width:calc(var(--sideW) - 110px)}
+#v-stage.with-scene .stage-side{left:14px;top:118px;bottom:76px;width:var(--sideW);max-height:none;padding:16px 18px}
+#v-stage.with-scene .stage-side .stage-title{font-size:clamp(17px,1.35vw,22px);margin:2px 0 8px}
+#v-stage.with-scene .stage-side .kpi-grid{gap:4px;padding:6px;margin-bottom:8px}
+#v-stage.with-scene .stage-side .kpi{padding:4px 2px}
+#v-stage.with-scene .stage-side .kpi span{font-size:9px} #v-stage.with-scene .stage-side .kpi b{font-size:13px}
+#v-stage.with-scene .stage-side .stage-q{font-size:clamp(16px,1.3vw,20px);margin:8px 0}
+#v-stage.with-scene .stage-side .stage-opts{gap:6px}
+#v-stage.with-scene .stage-side .stage-opt{font-size:clamp(14px,1.1vw,17px);padding:8px 12px;gap:10px}
+#v-stage.with-scene .stage-side .opt-letter{width:28px;height:28px;font-size:13px}
+#v-stage.with-scene .stage-side .action-card{font-size:13px;padding:10px 12px;margin-top:8px}
+#v-stage.with-scene .stage-right{right:14px;top:100px;bottom:76px;width:min(380px,26vw);max-height:none}
+.open-mini{margin-top:10px;background:#f8fafc;border:1px dashed #cbd5e1;border-radius:12px;padding:8px 10px;font-size:13px;color:var(--muted)}
+.open-mini b{color:var(--navy)}
+/* H: ẩn bảng → 3D toàn màn hình (giữ QR nhỏ, số liệu, đồng hồ) */
+#v-stage.panels-off .stage-main{display:none}
+#v-stage.with-scene.panels-off .stage-scene{left:0}
+/* Khi công bố case 3D có câu tự luận: tường ý kiến thành dải ngang phía dưới, 3D thu lên trên (không bị che) */
+#v-stage.with-scene.has-wall .stage-scene{bottom:270px;transition:left .3s,bottom .3s}
+#v-stage.with-scene.has-wall .stage-right{left:calc(var(--sideW) + 28px);right:14px;top:auto;bottom:14px;height:244px;width:auto;padding:12px 16px}
+#v-stage.with-scene.has-wall .stage-right .stage-q2{margin:0 0 8px;font-size:16px}
+#v-stage.with-scene.has-wall .stage-right .wall{display:grid;grid-auto-flow:column;grid-auto-columns:260px;grid-template-columns:none;overflow-x:auto;padding-bottom:6px}
+#v-stage.with-scene.has-wall .wall-card{max-height:170px;overflow:auto}
+#v-stage.with-scene.has-wall .stage-side{bottom:14px}
+#v-stage.panels-off .stage-scene{bottom:0!important}
