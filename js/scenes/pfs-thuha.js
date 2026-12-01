@@ -10,7 +10,7 @@
     corner:  { pos: [-0.8, 2.1, 7.2], look: [0.2, 1.5, 0] },
     cartons: { pos: [0.7, 1.55, 3.4], look: [0.7, 1.15, -0.5] },
     noodles: { pos: [-2.4, 1.5, 3.6], look: [-2.3, 0.75, 0.55] },
-    hotzone: { pos: [2.5, 1.6, 4.0], look: [2.2, 0.85, 0.6] }
+    hotzone: { pos: [-2.5, 1.6, 4.1], look: [-3.1, 0.9, 0.7] }
   };
 
   // ======================================================================
@@ -432,25 +432,25 @@
     for (let i = 0; i < 4; i++) sauce(root, 'chinsu', -1.15 + i * 0.09, A[3], 0.62);
     for (let i = 0; i < 4; i++) cup(root, 'kokomi', -0.98 + i * 0.13 - 0.13, A[3], 0.45);
 
-    // Kệ inox 2 tầng (trái ngoài)
-    const B = steelRack(root, -3.15, 0.85, 1.4, 0.6, 0.9, 3);
-    for (let i = 0; i < 11; i++) for (let r = 0; r < 3; r++) cup(root, ['haohao', 'omachi', 'bamien', 'kokomi'][(i + r) % 4], -3.75 + i * 0.12, B[2], 0.66 + r * 0.17);
-    for (let i = 0; i < 7; i++) for (let r = 0; r < 3; r++) pack(root, ['haohao', 'omachi', 'kokomi', 'bamien'][(i + r) % 4], -3.7 + i * 0.185, B[1] + r * 0.004, 0.66 + r * 0.14, 0, -0.35);
-    for (let i = 0; i < 7; i++) for (let r = 0; r < 2; r++) pack(root, ['bamien', 'haohao', 'omachi'][(i + r) % 3], -3.7 + i * 0.185, B[0], 0.7 + r * 0.16, 0, -0.35);
+    // Kệ inox 2 tầng (trái ngoài) – thuộc Hot-zone HIỆN TRẠNG, sẽ được thay bằng CVS + tủ VC
+    const B = steelRack(beforeG, -3.15, 0.85, 1.4, 0.6, 0.9, 3);
+    for (let i = 0; i < 11; i++) for (let r = 0; r < 3; r++) cup(beforeG, ['haohao', 'omachi', 'bamien', 'kokomi'][(i + r) % 4], -3.75 + i * 0.12, B[2], 0.66 + r * 0.17);
+    for (let i = 0; i < 7; i++) for (let r = 0; r < 3; r++) pack(beforeG, ['haohao', 'omachi', 'kokomi', 'bamien'][(i + r) % 4], -3.7 + i * 0.185, B[1] + r * 0.004, 0.66 + r * 0.14, 0, -0.35);
+    for (let i = 0; i < 7; i++) for (let r = 0; r < 2; r++) pack(beforeG, ['bamien', 'haohao', 'omachi'][(i + r) % 3], -3.7 + i * 0.185, B[0], 0.7 + r * 0.16, 0, -0.35);
     
 
     // Lốc nước LaVie (bọc màng co) 2×2
     const wrap = mat('wrap', () => std({ color: 0xffffff, transparent: true, opacity: 0.18, roughness: 0.05 }));
     for (let sx = 0; sx < 2; sx++) for (let sy = 0; sy < 2; sy++) {
-      const cx = -4.3 + sx * 0.0, cz = 0.75 + sx * 0.42, cy = sy * 0.36;
+      const cx = -4.6, cz = 0.75 + sx * 0.42, cy = sy * 0.36;
       for (let a = 0; a < 3; a++) for (let b = 0; b < 4; b++) bottle(root, 'lavie', 'm', cx - 0.14 + b * 0.093, cy, cz - 0.09 + a * 0.09);
       add(root, box(0.4, 0.3, 0.3, wrap), cx, cy + 0.15, cz).castShadow = false;
     }
   }
 
   function buildHotzoneBefore() {
-    // Bàn inox trưng bày + rổ bánh mì / snack (Hot-zone HIỆN TRẠNG)
-    const g = beforeG;
+    // Bàn inox trưng bày + rổ bánh mì / snack (cố định)
+    const g = root;
     const tx = 2.05, tz = 0.7;
     add(g, box(2.1, 0.035, 0.85, steel()), tx, 0.74, tz);
     add(g, box(2.1, 0.02, 0.8, steel()), tx, 0.22, tz);
@@ -528,7 +528,7 @@
     // SAU ACTION: Tủ lạnh VC + Kệ CVS tại Hot-zone (theo ảnh mẫu) – chỉ hiện khi công bố
     const g = afterG;
     // ---------------- TỦ LẠNH VC: thân đen, cửa kính, hộp đèn, 6 tầng, lưới tản nhiệt ----------------
-    const cx = 1.3, cz = 0.75, W = 0.8, H = 2.1, D = 0.7;
+    const cx = -2.73, cz = 0.8, W = 0.8, H = 2.1, D = 0.7; // cánh trái: CVS (trái) → tủ VC (phải)
     const black = std({ color: 0x15171b, roughness: 0.35, metalness: 0.3 });
     add(g, box(0.05, H, D, black), cx - W / 2 + 0.025, H / 2, cz);
     add(g, box(0.05, H, D, black), cx + W / 2 - 0.025, H / 2, cz);
@@ -568,7 +568,7 @@
     const coolLight = new T.PointLight(0xe0ecff, 0.5, 1.8); coolLight.position.set(cx, 1.1, cz + 0.8); g.add(coolLight);
 
     // ---------------- KỆ CVS: khung trắng, hông xanh, băng rôn xanh, 4 mâm ----------------
-    const kx = 2.42, kz = 0.75, KW = 0.95, KH = 1.3; // kệ CVS 4 mâm, thấp hơn tủ VC (6 mâm)
+    const kx = -3.72, kz = 0.8, KW = 0.95, KH = 1.3; // kệ CVS 4 mâm, thấp hơn tủ VC (6 mâm)
     const white = std({ color: 0xf8fafc, roughness: 0.4 }), blue = std({ color: 0x0b4ea2, roughness: 0.35, metalness: 0.2 });
     add(g, box(KW, KH, 0.03, white), kx, KH / 2, kz - 0.24);
     add(g, box(0.05, KH, 0.5, blue), kx - KW / 2, KH / 2, kz);
@@ -587,7 +587,7 @@
       add(g, box(KW - 0.06, 0.045, 0.01, std({ color: 0x1d4ed8 })), kx, y + 0.02, kz + 0.235);
       fillShelf(g, items, kx - (KW - 0.08) / 2, y + 0.011, kz + 0.16, 3);
     });
-    const ring = add(g, new T.Mesh(new T.PlaneGeometry(2.4, 1.25), new T.MeshBasicMaterial({ color: 0x10b981, transparent: true, opacity: 0.22 })), 1.85, 0.005, 0.85);
+    const ring = add(g, new T.Mesh(new T.PlaneGeometry(2.4, 1.25), new T.MeshBasicMaterial({ color: 0x10b981, transparent: true, opacity: 0.22 })), -3.22, 0.005, 0.85);
     ring.rotation.x = -Math.PI / 2; ring.castShadow = false;
   }
 
