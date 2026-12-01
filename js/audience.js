@@ -36,7 +36,9 @@ $("#btn-code").onclick = () => {
   if (!/^[A-Z0-9]{4,10}$/.test(c)) { $("#err-code").textContent = "Mã phiên gồm 4–10 chữ/số."; return; }
   code = c; history.replaceState(null, "", "?s=" + c); enterSession();
 };
-$("#in-code").onkeydown = (e) => e.key === "Enter" && $("#btn-code").click();
+$("#in-code").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.isComposing) $("#btn-code").click();
+});
 
 async function enterSession() {
   try {
@@ -59,7 +61,9 @@ $("#btn-name").onclick = async () => {
   } catch (e) { console.error(e); $("#err-name").textContent = "Không lưu được, thử lại."; }
   $("#btn-name").disabled = false;
 };
-$("#in-name").onkeydown = (e) => e.key === "Enter" && $("#btn-name").click();
+$("#in-name").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.isComposing) $("#btn-name").click();
+});
 
 // ---------- Đồng bộ realtime với BTC ----------
 function startMain() {
