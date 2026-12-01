@@ -33,7 +33,9 @@ $("#btn-login").onclick = async () => {
   try { await signInWithEmailAndPassword(auth, $("#in-email").value.trim(), $("#in-pass").value); }
   catch (e) { $("#err-login").textContent = "Sai email hoặc mật khẩu."; console.error(e); }
 };
-$("#in-pass").onkeydown = (e) => e.key === "Enter" && $("#btn-login").click();
+$("#in-pass").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.isComposing) $("#btn-login").click();
+});
 $("#btn-logout").onclick = () => signOut(auth);
 
 // ======================= QUẢN LÝ PHIÊN =======================
