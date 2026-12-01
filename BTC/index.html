@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex">
+  <title>BTC – Interactive Training</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+</head>
+<body class="host">
+
+  <!-- ĐĂNG NHẬP BTC -->
+  <section id="v-login" class="center-screen hidden">
+    <div class="card join-card">
+      <div class="brand-dot">BTC</div>
+      <h1>Đăng nhập Ban tổ chức</h1>
+      <input id="in-email" class="input" type="email" placeholder="Email" autocomplete="username">
+      <input id="in-pass" class="input" type="password" placeholder="Mật khẩu" autocomplete="current-password">
+      <button id="btn-login" class="btn primary block">Đăng nhập</button>
+      <p id="err-login" class="err"></p>
+    </div>
+  </section>
+
+  <!-- CÀI ĐẶT / QUẢN LÝ PHIÊN -->
+  <section id="v-dash" class="hidden">
+    <header class="dash-head">
+      <div class="row gap"><div class="brand-dot sm">BTC</div><b>Quản lý phiên</b></div>
+      <div class="row gap"><span id="dash-user" class="muted tiny"></span><button id="btn-logout" class="btn ghost sm">Đăng xuất</button></div>
+    </header>
+    <main class="dash-main">
+      <div class="row between wrap gap">
+        <h2>Các phiên</h2>
+        <div class="row gap"><button id="btn-new" class="btn primary">+ Tạo phiên mới</button></div>
+      </div>
+      <p class="muted tiny">Nhiều phiên chạy song song được – mỗi phiên có mã & link Audience riêng. Dữ liệu được lưu lại để xem lịch sử / export.</p>
+      <div id="sess-list" class="sess-list"></div>
+    </main>
+  </section>
+
+  <!-- TRÌNH SOẠN CÂU HỎI -->
+  <section id="v-editor" class="hidden">
+    <header class="dash-head">
+      <div class="row gap"><button id="ed-back" class="btn ghost sm">← Quay lại</button><b id="ed-title">Soạn nội dung</b></div>
+      <div class="row gap">
+        <button id="ed-import" class="btn ghost sm">Nhập JSON</button>
+        <button id="ed-export" class="btn ghost sm">Xuất JSON</button>
+        <button id="ed-save" class="btn primary sm">💾 Lưu</button>
+      </div>
+    </header>
+    <main class="dash-main">
+      <label class="lbl">Tên phiên</label>
+      <input id="ed-sess-title" class="input" maxlength="120">
+      <div id="ed-list"></div>
+      <div class="row gap wrap">
+        <button class="btn ghost" data-add="case3d">+ Case study 3D</button>
+        <button class="btn ghost" data-add="mc">+ Trắc nghiệm</button>
+        <button class="btn ghost" data-add="open">+ Trả lời tự do</button>
+      </div>
+      <input id="ed-file" type="file" accept=".json,application/json" class="hidden">
+    </main>
+  </section>
+
+  <!-- TRÌNH CHIẾU + ĐIỀU KHIỂN (1 màn hình) -->
+  <section id="v-stage" class="hidden">
+    <div id="h-scene" class="stage-scene hidden"></div>
+    <div class="stage-top">
+      <div class="join-box" id="join-box" title="Bấm Q để phóng to QR">
+        <div id="qr-small" class="qr-small"></div>
+        <div>
+          <div class="tiny muted">Quét QR hoặc truy cập</div>
+          <div id="join-url" class="join-url"></div>
+          <div class="join-code">Mã: <b id="join-code"></b></div>
+        </div>
+      </div>
+      <div class="row gap">
+        <div class="stat-pill"><span>👥</span><b id="st-people">0</b><small>tham gia</small></div>
+        <div class="stat-pill"><span>✍️</span><b id="st-answers">0</b><small>đã trả lời</small></div>
+        <div id="st-timer" class="timer-big hidden">40</div>
+      </div>
+    </div>
+    <div id="stage-main" class="stage-main"></div>
+
+    <div id="qr-full" class="qr-full hidden"><div class="qr-full-card"><div id="qr-big"></div><div id="qr-big-url" class="join-url big"></div><div class="join-code big">Mã phiên: <b id="qr-big-code"></b></div><p class="muted">Bấm Q hoặc Esc để đóng</p></div></div>
+
+    <div id="toolbar" class="toolbar">
+      <span id="tb-status" class="tb-status"></span>
+      <button id="tb-prev" title="Câu trước (←)">◀</button>
+      <button id="tb-next" class="tb-main" title="Bước tiếp theo (→ / N / Space)">▶ Tiếp</button>
+      <button id="tb-vote" title="Mở / khoá trả lời (O)">⏯ Mở</button>
+      <button id="tb-reveal" title="Hiện / ẩn kết quả (R)">👁 Kết quả</button>
+      <button id="tb-ba" title="Before / After 3D (B)">🏪 B/A</button>
+      <button id="tb-qr" title="QR toàn màn hình (Q)">▦ QR</button>
+      <button id="tb-fs" title="Toàn màn hình (F)">⛶</button>
+      <button id="tb-settings" title="Cài đặt / quản lý phiên">⚙</button>
+      <span class="tb-help" title="← → điều hướng · O mở/khoá · R kết quả · B before/after · Q QR · F full screen · 1-4 góc 3D">⌨</span>
+    </div>
+  </section>
+
+  <script type="module" src="js/host.js"></script>
+</body>
+</html>

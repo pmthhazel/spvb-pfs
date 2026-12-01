@@ -1,0 +1,69 @@
+rules_version = '2';
+// Luật bảo mật – dán toàn bộ file này vào Firebase Console → Firestore Database → Rules → Publish
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn()    { return request.auth != null; }
+    function isPresenter() { return signedIn() && exists(/databases/$(database)/documents/presenters/$(request.auth.uid)); }
+    function sess(code)    { return get(/databases/$(database)/documents/sessions/$(code)).data; }
+
+    // Danh sách BTC: chỉ quản trị thêm tay trên Console. Không ai ghi được từ web.
+    match /presenters/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow list, write: if false;
+    }
+
+    match /sessions/{code} {
+      // Audience đọc được trạng thái phiên (câu hỏi, đang mở/khoá, đáp án SAU khi công bố).
+      // Đáp án đúng KHÔNG nằm ở đây cho tới khi BTC công bố.
+      allow get: if signedIn();
+      allow list: if isPresenter();
+      allow create: if isPresenter()
+        && code.matches('^[A-Z0-9]{4,10}$')
+        && request.resource.data.code == code
+        && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isPresenter() && request.resource.data.code == resource.data.code;
+      allow delete: if false;
+
+      // Đáp án đúng – chỉ BTC
+      match /private/{docId} {
+        allow read, write: if isPresenter();
+      }
+
+      // Người tham gia: mỗi người chỉ tạo/sửa bản ghi của chính mình
+      match /participants/{uid} {
+        allow get: if isPresenter() || (signedIn() && request.auth.uid == uid);
+        allow list, delete: if isPresenter();
+        allow create, update: if signedIn() && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['name', 'joinedAt'])
+          && request.resource.data.name is string
+          && request.resource.data.name.size() >= 1 && request.resource.data.name.size() <= 40
+          && request.resource.data.joinedAt == request.time;
+      }
+
+      // Câu trả lời: ID = <activityId>_<uid> → mỗi người 1 lần / câu. Chỉ tạo, không sửa.
+      match /responses/{rid} {
+        allow get: if isPresenter() || (signedIn() && rid.matches('.*_' + request.auth.uid + '$'));
+        allow list, delete: if isPresenter();
+        allow update: if false;
+        allow create: if signedIn() && validResponse(code, rid);
+      }
+    }
+
+    function validResponse(code, rid) {
+      let s = sess(code);
+      let d = request.resource.data;
+      return s.ended == false
+        && s.voting == 'open'                                   // chặn khi BTC đã khoá
+        && d.activityId == s.currentActivityId                  // chỉ câu đang chạy
+        && request.time < s.openedAt + duration.value(s.durationSec + 3, 's')  // hết 40s (+3s trễ mạng) là chặn
+        && rid == d.activityId + '_' + request.auth.uid
+        && d.uid == request.auth.uid
+        && d.keys().hasOnly(['uid', 'activityId', 'name', 'choice', 'text', 'createdAt'])
+        && d.createdAt == request.time
+        && d.choice is int && d.choice >= -1 && d.choice <= 9
+        && d.text is string && d.text.size() <= 500
+        && d.name is string && d.name.size() <= 40;
+    }
+  }
+}

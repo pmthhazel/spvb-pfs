@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Tham gia – Interactive Training</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body class="aud">
+
+  <!-- 1. Nhập mã phiên (chỉ hiện khi link không có ?s=) -->
+  <section id="scr-code" class="center-screen hidden">
+    <div class="card join-card">
+      <div class="brand-dot">PFS</div>
+      <h1>Tham gia phiên</h1>
+      <p class="muted">Nhập mã phiên hiển thị trên màn chiếu</p>
+      <input id="in-code" class="input big" maxlength="10" placeholder="VD: TH2026" autocomplete="off" autocapitalize="characters">
+      <button id="btn-code" class="btn primary block">Tiếp tục</button>
+      <p id="err-code" class="err"></p>
+    </div>
+  </section>
+
+  <!-- 2. Nhập tên -->
+  <section id="scr-name" class="center-screen hidden">
+    <div class="card join-card">
+      <div class="brand-dot">PFS</div>
+      <h1 id="name-title">Chào mừng!</h1>
+      <p class="muted">Nhập tên để BTC ghi nhận câu trả lời của bạn</p>
+      <input id="in-name" class="input big" maxlength="40" placeholder="Họ và tên" autocomplete="name">
+      <button id="btn-name" class="btn primary block">Vào phiên</button>
+      <p id="err-name" class="err"></p>
+    </div>
+  </section>
+
+  <!-- 3. Màn chính -->
+  <section id="scr-main" class="hidden">
+    <div id="scene-wrap" class="aud-scene hidden">
+      <div id="scene" class="scene-box"></div>
+      <div class="scene-hint">Kéo để xoay 360° • Chụm 2 ngón để zoom</div>
+      <div id="cam-bar" class="cam-bar"></div>
+    </div>
+    <div id="panel" class="aud-panel">
+      <header class="aud-head">
+        <div>
+          <div id="hd-sess" class="tiny muted"></div>
+          <div id="hd-title" class="hd-title"></div>
+        </div>
+        <div id="hd-timer" class="timer-pill hidden">40</div>
+      </header>
+      <div id="aud-body" class="aud-body"></div>
+    </div>
+  </section>
+
+  <section id="scr-msg" class="center-screen hidden">
+    <div class="card join-card"><div id="msg-body"></div></div>
+  </section>
+
+  <script type="module" src="js/audience.js"></script>
+</body>
+</html>
