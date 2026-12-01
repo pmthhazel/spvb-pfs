@@ -1,1511 +1,679 @@
-/* Cảnh 3D "Tạp Hóa Thu Hà" – tách từ file gốc của BTC, dùng chung cho Audience & BTC.
-   API: PFSScene.mount(container,{lite}) · setAfter(bool) · setCamera(key) · isAfter() */
-(function(){
-    const texCache = {};
+/* Cảnh 3D "Tạp Hóa Thu Hà" v2 – dựng theo ảnh mẫu, dùng chung cho Audience & BTC.
+   API giữ nguyên: PFSScene.mount(container,{lite}) · setAfter(bool) · setCamera(key) · isAfter() · presets
+   Hệ toạ độ: x trái→phải, y lên, z hướng ra đường (mặt tiền tại z = 0, vỉa hè y = 0). */
+(function () {
+  const T = THREE;
+  let scene, camera, renderer, controls, root, beforeG, afterG, mountedEl = null, isAfter = false, LITE = false;
+  const camTargetPos = new T.Vector3(), camTargetLook = new T.Vector3();
+  let transitioning = false;
+  const PRESETS = {
+    corner:  { pos: [-0.8, 2.1, 7.2], look: [0.2, 1.5, 0] },
+    cartons: { pos: [0.7, 1.55, 3.4], look: [0.7, 1.15, -0.5] },
+    noodles: { pos: [-2.4, 1.5, 3.6], look: [-2.3, 0.75, 0.55] },
+    hotzone: { pos: [2.5, 1.6, 4.0], look: [2.2, 0.85, 0.6] }
+  };
 
-    function getSignboardTexture() {
-      if (texCache.signboard) return texCache.signboard;
-      const c = document.createElement('canvas');
-      c.width = 1024;
-      c.height = 256;
-      const ctx = c.getContext('2d');
+  // ======================================================================
+  // 1. TEXTURE (vẽ bằng canvas, có cache)
+  // ======================================================================
+  const texCache = {};
+  function tex(key, w, h, draw, repeat) {
+    if (texCache[key]) return texCache[key];
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    draw(c.getContext('2d'), w, h);
+    const t = new T.CanvasTexture(c);
+    t.encoding = T.sRGBEncoding; t.anisotropy = 4;
+    if (repeat) { t.wrapS = t.wrapT = T.RepeatWrapping; t.repeat.set(repeat[0], repeat[1]); }
+    texCache[key] = t; return t;
+  }
+  function fitText(ctx, text, maxW, size, weight) {
+    let s = size;
+    do { ctx.font = `${weight || 900} ${s}px Inter, Arial, sans-serif`; s -= 2; } while (ctx.measureText(text).width > maxW && s > 8);
+  }
+  function centerText(ctx, text, x, y, maxW, size, color, weight) {
+    ctx.fillStyle = color; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    fitText(ctx, text, maxW, size, weight); ctx.fillText(text, x, y);
+  }
 
-      ctx.fillStyle = '#f4efe6';
-      ctx.fillRect(0, 0, 1024, 256);
-      ctx.strokeStyle = '#d6cfc2';
-      ctx.lineWidth = 8;
-      ctx.strokeRect(4, 4, 1016, 248);
+  // Bảng thương hiệu sản phẩm (chỉ chữ + màu, không dùng logo)
+  const BR = {
+    coca:     { bg: '#d71920', fg: '#ffffff', t: 'Coca-Cola', s: 'ORIGINAL' , liquid: 0x2a120a, cap: 0xd71920 },
+    pepsi:    { bg: '#0a3f9c', fg: '#ffffff', t: 'PEPSI', s: 'SẢNG KHOÁI', stripe: '#e11d2e', liquid: 0x1c0f0a, cap: 0x0a3f9c },
+    sevenup:  { bg: '#0e9f4a', fg: '#ffffff', t: '7UP', s: 'CHANH TƯƠI', stripe: '#e11d2e', liquid: 0xc8f7d4, cap: 0x0e9f4a },
+    fanta:    { bg: '#f47b16', fg: '#ffffff', t: 'FANTA', s: 'HƯƠNG CAM', stripe: '#1d4ed8', liquid: 0xff8a00, cap: 0xf47b16 },
+    sprite:   { bg: '#118a3c', fg: '#ffffff', t: 'Sprite', s: 'CHANH', liquid: 0xd9fbe1, cap: 0x118a3c },
+    mirinda:  { bg: '#f97316', fg: '#ffffff', t: 'MIRINDA', s: 'CAM', liquid: 0xff7a00, cap: 0xf97316 },
+    sting:    { bg: '#d4111e', fg: '#ffd400', t: 'STING', s: 'DÂU', liquid: 0xc8102e, cap: 0xd4111e },
+    teaplus:  { bg: '#7cb518', fg: '#14320a', t: 'TEA+', s: 'Ô LONG', liquid: 0xb5651d, cap: 0x7cb518 },
+    aquafina: { bg: '#1e88e5', fg: '#ffffff', t: 'AQUAFINA', s: 'TINH KHIẾT', liquid: 0xe6f4ff, cap: 0x1e88e5 },
+    lavie:    { bg: '#1f9de0', fg: '#ffffff', t: 'LaVie', s: 'NƯỚC KHOÁNG', stripe: '#e11d2e', liquid: 0xeaf6ff, cap: 0x1f9de0 },
+    neptune:  { bg: '#ffd31a', fg: '#c1121f', t: 'Neptune', s: 'DẦU ĂN', liquid: 0xf5c518, cap: 0xc1121f },
+    simply:   { bg: '#ffe066', fg: '#0b6e4f', t: 'Simply', s: 'DẦU ĐẬU NÀNH', liquid: 0xf5d020, cap: 0x0b6e4f },
+    namngu:   { bg: '#fde68a', fg: '#9f1239', t: 'NAM NGƯ', s: 'NƯỚC MẮM', liquid: 0x5a2a0a, cap: 0xc1121f },
+    chinsu:   { bg: '#ffffff', fg: '#d71920', t: 'CHIN-SU', s: 'TƯƠNG ỚT', liquid: 0xb3120f, cap: 0xffc300 },
+    soy:      { bg: '#facc15', fg: '#1e293b', t: 'XÌ DẦU', s: 'NƯỚC TƯƠNG', liquid: 0x2a1408, cap: 0xd71920 },
+    vinamilk: { bg: '#0b4ea2', fg: '#ffffff', t: 'Vinamilk', s: 'SỮA TƯƠI 100%', stripe: '#7dd3fc' },
+    thmilk:   { bg: '#f8fafc', fg: '#0b4ea2', t: 'TH true MILK', s: 'SỮA TƯƠI SẠCH', stripe: '#0ea5e9' },
+    milo:     { bg: '#127a3a', fg: '#ffffff', t: 'MILO', s: 'NĂNG LƯỢNG', stripe: '#ffd400' },
+    greenbox: { bg: '#1aa053', fg: '#ffffff', t: 'TRÀ XANH', s: 'THÙNG 24 CHAI', stripe: '#a3e635' },
+    orangebox:{ bg: '#f59e0b', fg: '#ffffff', t: 'NƯỚC CAM', s: 'THÙNG 24 LON', stripe: '#fde047' },
+    chocopie: { bg: '#c1121f', fg: '#ffffff', t: 'ChocoPie', s: 'ORION', stripe: '#f59e0b' },
+    haohao:   { bg: '#f7c948', fg: '#c1121f', t: 'Hảo Hảo', s: 'MÌ TÔM CHUA CAY', stripe: '#e11d74' },
+    omachi:   { bg: '#f4e2c3', fg: '#9a3412', t: 'Omachi', s: 'MÌ KHOAI TÂY', stripe: '#b45309' }
+  };
+  const PACKS = {
+    haohao: { bg: '#e11d74', o: '#ffd400', fg: '#9d174d', t: 'Hảo Hảo' },
+    bamien: { bg: '#16a34a', o: '#fde047', fg: '#14532d', t: '3 Miền' },
+    omachi: { bg: '#c2410c', o: '#fef3c7', fg: '#9a3412', t: 'Omachi' },
+    kokomi: { bg: '#dc2626', o: '#fde047', fg: '#7f1d1d', t: 'Kokomi' },
+    milikket:{ bg: '#f59e0b', o: '#ffffff', fg: '#b45309', t: 'Miliket' },
+    poca:   { bg: '#d71920', o: '#1d4ed8', fg: '#ffd400', t: 'Poca' },
+    lays:   { bg: '#ffd31a', o: '#d71920', fg: '#ffffff', t: "Lay's" },
+    oishi:  { bg: '#16a34a', o: '#fde047', fg: '#14532d', t: 'Oishi' },
+    oishir: { bg: '#ea580c', o: '#ffffff', fg: '#c2410c', t: 'Oishi' },
+    swing:  { bg: '#7c3aed', o: '#fde047', fg: '#4c1d95', t: 'Swing' }
+  };
+  const SACHETS = {
+    comfort: { bg: '#38bdf8', fg: '#0c4a6e', t: 'Comfort' },
+    downy:   { bg: '#1e3a8a', fg: '#ffffff', t: 'Downy' },
+    omo:     { bg: '#1d4ed8', fg: '#ffffff', t: 'OMO' },
+    clear:   { bg: '#0f172a', fg: '#38bdf8', t: 'CLEAR' },
+    sunsilk: { bg: '#db2777', fg: '#ffffff', t: 'Sunsilk' },
+    dove:    { bg: '#e2e8f0', fg: '#1e3a8a', t: 'Dove' },
+    snackg:  { bg: '#65a30d', fg: '#fef08a', t: 'Oishi' },
+    snacko:  { bg: '#f97316', fg: '#ffffff', t: 'Oishi' },
+    pantene: { bg: '#a16207', fg: '#ffffff', t: 'Pantene' },
+    tide:    { bg: '#ea580c', fg: '#1e3a8a', t: 'Tide' },
+    lux:     { bg: '#7e22ce', fg: '#ffffff', t: 'Lux' },
+    nescafe: { bg: '#7f1d1d', fg: '#fde68a', t: 'NESCAFÉ' }
+  };
 
-      ctx.font = '900 88px Inter, Arial, sans-serif';
-      ctx.textBaseline = 'middle';
-      const t1 = 'TẠP HÓA ';
-      const t2 = 'THU HÀ';
-      const w1 = ctx.measureText(t1).width;
-      const w2 = ctx.measureText(t2).width;
-      const sx = (1024 - (w1 + w2)) / 2;
-
-      ctx.fillStyle = '#0d2b61';
-      ctx.fillText(t1, sx, 102);
-      ctx.fillStyle = '#754822';
-      ctx.fillText(t2, sx + w1, 102);
-
-      ctx.font = '800 30px Inter, Arial, sans-serif';
-      ctx.fillStyle = '#1e293b';
-      ctx.textAlign = 'center';
-      ctx.fillText('BÁNH KẸO • NƯỚC GIẢI KHÁT • ĐỒ GIA DỤNG', 512, 174);
-
-      const tex = new THREE.CanvasTexture(c);
-      tex.anisotropy = 8;
-      texCache.signboard = tex;
-      return tex;
+  const labelTex = (k) => tex('lbl_' + k, 256, 128, (c, w, h) => {
+    const b = BR[k]; c.fillStyle = b.bg; c.fillRect(0, 0, w, h);
+    if (b.stripe) { c.fillStyle = b.stripe; c.fillRect(0, h - 22, w, 10); }
+    for (let i = 0; i < 2; i++) centerText(c, b.t, 64 + i * 128, 52, 120, 40, b.fg);
+    for (let i = 0; i < 2; i++) centerText(c, b.s || '', 64 + i * 128, 92, 116, 15, b.fg, 700);
+  });
+  const cartonTex = (k) => tex('car_' + k, 512, 256, (c, w, h) => {
+    const b = BR[k]; c.fillStyle = b.bg; c.fillRect(0, 0, w, h);
+    const g = c.createLinearGradient(0, 0, 0, h); g.addColorStop(0, 'rgba(255,255,255,.18)'); g.addColorStop(1, 'rgba(0,0,0,.15)');
+    c.fillStyle = g; c.fillRect(0, 0, w, h);
+    if (b.stripe) { c.fillStyle = b.stripe; c.fillRect(0, h - 40, w, 16); }
+    centerText(c, b.t, w / 2, 104, 470, 92, b.fg);
+    centerText(c, b.s || '', w / 2, 178, 440, 26, b.fg, 800);
+    c.strokeStyle = 'rgba(0,0,0,.25)'; c.lineWidth = 6; c.strokeRect(3, 3, w - 6, h - 6);
+  });
+  const cartonSideTex = (k) => tex('cars_' + k, 256, 256, (c, w, h) => {
+    const b = BR[k]; c.fillStyle = b.bg; c.fillRect(0, 0, w, h);
+    c.fillStyle = 'rgba(0,0,0,.12)'; c.fillRect(0, 0, w, h);
+    centerText(c, b.t, w / 2, h / 2, 230, 44, b.fg);
+  });
+  const packTex = (k) => tex('pk_' + k, 256, 192, (c, w, h) => {
+    const p = PACKS[k]; c.fillStyle = p.bg; c.fillRect(0, 0, w, h);
+    c.fillStyle = 'rgba(0,0,0,.18)'; c.fillRect(0, 0, w, 14); c.fillRect(0, h - 14, w, 14);
+    c.fillStyle = p.o; c.beginPath(); c.ellipse(w / 2, h * 0.45, w * 0.42, h * 0.24, 0, 0, Math.PI * 2); c.fill();
+    c.strokeStyle = '#fff'; c.lineWidth = 4; c.stroke();
+    centerText(c, p.t, w / 2, h * 0.46, w * 0.75, 50, p.fg);
+    c.fillStyle = '#fde047'; c.beginPath(); c.ellipse(w / 2, h * 0.8, w * 0.28, h * 0.09, 0, 0, Math.PI * 2); c.fill();
+  });
+  const cupTex = (k) => tex('cup_' + k, 512, 128, (c, w, h) => {
+    const p = PACKS[k]; c.fillStyle = '#fffaf0'; c.fillRect(0, 0, w, h);
+    c.fillStyle = p.bg; c.fillRect(0, 0, w, h * 0.62);
+    for (let i = 0; i < 3; i++) centerText(c, p.t, 85 + i * 170, 42, 150, 34, '#ffffff');
+    c.fillStyle = p.o; c.fillRect(0, h * 0.62, w, 10);
+  });
+  const sachetTex = (k) => tex('sa_' + k, 128, 512, (c, w, h) => {
+    const s = SACHETS[k]; c.fillStyle = '#e5e7eb'; c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 4; i++) {
+      const y = i * 128 + 6; c.fillStyle = s.bg; c.fillRect(6, y, w - 12, 116);
+      c.fillStyle = 'rgba(255,255,255,.35)'; c.fillRect(6, y, w - 12, 10);
+      centerText(c, s.t, w / 2, y + 60, w - 22, 26, s.fg);
+      c.fillStyle = 'rgba(0,0,0,.25)'; c.fillRect(6, y + 112, w - 12, 4);
     }
+  });
+  const signTex = () => tex('sign', 2048, 400, (c, w, h) => {
+    c.fillStyle = '#f7f3ec'; c.fillRect(0, 0, w, h);
+    c.font = '900 210px Inter, Arial, sans-serif'; c.textBaseline = 'middle';
+    const a = 'TẠP HÓA ', b = 'THU HÀ', wa = c.measureText(a).width, wb = c.measureText(b).width, x = (w - wa - wb) / 2;
+    c.textAlign = 'left'; c.fillStyle = '#0b3b8c'; c.fillText(a, x, 160); c.fillStyle = '#b8321a'; c.fillText(b, x + wa, 160);
+    centerText(c, 'BÁNH KẸO • NƯỚC GIẢI KHÁT • ĐỒ GIA DỤNG', w / 2, 315, 1500, 78, '#0b3b8c', 800);
+  });
+  const tileTex = (key, base, line, n, rep) => tex(key, 512, 512, (c, w, h) => {
+    c.fillStyle = base; c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 2000; i++) { c.fillStyle = `rgba(0,0,0,${Math.random() * 0.04})`; c.fillRect(Math.random() * w, Math.random() * h, 3, 3); }
+    c.strokeStyle = line; c.lineWidth = 3;
+    for (let i = 0; i <= n; i++) { const p = i * w / n; c.beginPath(); c.moveTo(p, 0); c.lineTo(p, h); c.stroke(); c.beginPath(); c.moveTo(0, p); c.lineTo(w, p); c.stroke(); }
+  }, rep);
+  const plasterTex = () => tex('plaster', 512, 512, (c, w, h) => {
+    c.fillStyle = '#ece6dc'; c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 6000; i++) { c.fillStyle = `rgba(${Math.random() > .5 ? '255,255,255' : '120,110,95'},${Math.random() * 0.05})`; c.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
+  }, [4, 2]);
+  const meshTex = () => tex('mesh_alpha', 256, 128, (c, w, h) => {
+    c.fillStyle = '#fff'; c.fillRect(0, 0, w, h); c.fillStyle = '#000';
+    for (let y = 14; y < h - 6; y += 14) for (let x = 6; x < w - 6; x += 14) c.fillRect(x, y, 9, 9);
+  });
+  const posTex = () => tex('pos', 256, 192, (c, w, h) => {
+    c.fillStyle = '#0f172a'; c.fillRect(0, 0, w, h); c.fillStyle = '#1e40af'; c.fillRect(10, 10, w - 20, h - 20);
+    c.fillStyle = '#93c5fd'; for (let i = 0; i < 5; i++) c.fillRect(24, 30 + i * 26, 120 + (i % 3) * 30, 12);
+  });
+  const qrTex = () => tex('qr', 128, 192, (c, w, h) => {
+    c.fillStyle = '#d71920'; c.fillRect(0, 0, w, h); c.fillStyle = '#fff'; c.fillRect(14, 40, w - 28, w - 28);
+    c.fillStyle = '#111'; for (let i = 0; i < 90; i++) c.fillRect(18 + Math.floor(Math.random() * 11) * 8, 44 + Math.floor(Math.random() * 11) * 8, 8, 8);
+    centerText(c, 'QR PAY', w / 2, 22, w - 10, 20, '#fff');
+  });
+  const coolerHeadTex = () => tex('coolhead', 512, 128, (c, w, h) => {
+    const g = c.createLinearGradient(0, 0, w, 0); g.addColorStop(0, '#0a3f9c'); g.addColorStop(1, '#1e88e5'); c.fillStyle = g; c.fillRect(0, 0, w, h);
+    centerText(c, 'PEPSI • STING • TEA+', w / 2, 52, 480, 46, '#fff'); centerText(c, 'VSC COOLER • PURITY & FULL CHARGE', w / 2, 100, 470, 20, '#ffd400', 800);
+  });
+  const cvsHeadTex = () => tex('cvshead', 512, 128, (c, w, h) => {
+    c.fillStyle = '#0b2559'; c.fillRect(0, 0, w, h); c.fillStyle = '#38bdf8'; c.fillRect(0, h - 16, w, 16);
+    centerText(c, 'ĐẦU KỆ CVS • HERO SKU', w / 2, 58, 480, 44, '#fff');
+  });
 
-    function getCartonTexture(brand) {
-      if (texCache['carton_' + brand]) return texCache['carton_' + brand];
-      const c = document.createElement('canvas');
-      c.width = 512;
-      c.height = 256;
-      const ctx = c.getContext('2d');
-
-      const specs = {
-        vinamilk: { bg: '#0055a5', stripe: '#38bdf8', fg: '#ffffff', sub: '#bae6fd', title: 'Vinamilk', desc: '100% SỮA TƯƠI • 48 HỘP' },
-        th_milk:  { bg: '#f8fafc', stripe: '#0284c7', fg: '#0369a1', sub: '#0f172a', title: 'TH true MILK', desc: 'SỮA TƯƠI SẠCH • 48 HỘP' },
-        coca:     { bg: '#dc2626', stripe: '#991b1b', fg: '#ffffff', sub: '#fecaca', title: 'Coca-Cola', desc: 'ORIGINAL TASTE • 24 LON' },
-        milo:     { bg: '#15803d', stripe: '#facc15', fg: '#ffffff', sub: '#fef08a', title: 'MILO', desc: 'NĂNG LƯỢNG BỀN BỈ • 48 HỘP' },
-        pepsi:    { bg: '#004B93', stripe: '#ef4444', fg: '#ffffff', sub: '#bae6fd', title: 'PEPSI', desc: 'SẢNG KHOÁI • 24 LON' },
-        fanta:    { bg: '#ea580c', stripe: '#facc15', fg: '#ffffff', sub: '#fef08a', title: 'FANTA', desc: 'HƯƠNG CAM • 24 LON' },
-        sprite:   { bg: '#16a34a', stripe: '#facc15', fg: '#ffffff', sub: '#dcfce7', title: 'Sprite', desc: 'HƯƠNG CHANH TỰ NHIÊN' },
-        sevenup:  { bg: '#22c55e', stripe: '#fde047', fg: '#ffffff', sub: '#fef9c3', title: '7UP', desc: 'CHANH TƯƠI MÁT LẠNH' },
-        chocopie: { bg: '#991b1b', stripe: '#f59e0b', fg: '#ffffff', sub: '#fde68a', title: 'ChocoPie', desc: 'ORION • TÌNH CẢM ĐONG ĐẦY' },
-        cosy:     { bg: '#b91c1c', stripe: '#fde047', fg: '#fde047', sub: '#ffffff', title: 'COSY', desc: 'BÁNH QUY BƠ THƠM NGON' },
-        haohao:   { bg: '#d97706', stripe: '#ec4899', fg: '#ffffff', sub: '#fef3c7', title: 'Hảo Hảo', desc: 'MÌ TÔM CHUA CAY • 30 GÓI' },
-        omachi:   { bg: '#b45309', stripe: '#dc2626', fg: '#fef08a', sub: '#ffffff', title: 'Omachi', desc: 'MÌ KHOAI TÂY • XỐT BÒ HẦM' }
-      };
-
-      const s = specs[brand] || specs.pepsi;
-      ctx.fillStyle = s.bg;
-      ctx.fillRect(0, 0, 512, 256);
-      ctx.fillStyle = s.stripe;
-      ctx.fillRect(0, 0, 512, 26);
-      ctx.fillRect(0, 230, 512, 26);
-
-      ctx.fillStyle = s.fg;
-      ctx.font = '900 68px Inter, Arial, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(s.title, 256, 114);
-
-      ctx.fillStyle = s.sub;
-      ctx.font = '800 24px Inter, Arial, sans-serif';
-      ctx.fillText(s.desc, 256, 178);
-
-      ctx.strokeStyle = 'rgba(0,0,0,0.35)';
-      ctx.lineWidth = 8;
-      ctx.strokeRect(4, 4, 504, 248);
-
-      const tex = new THREE.CanvasTexture(c);
-      tex.anisotropy = 4;
-      texCache['carton_' + brand] = tex;
-      return tex;
+  // ======================================================================
+  // 2. INSTANCING – gom vật thể lặp lại để chạy mượt trên điện thoại
+  // ======================================================================
+  const batches = new Map();
+  const _m = new T.Matrix4(), _q = new T.Quaternion(), _e = new T.Euler(), _v = new T.Vector3(), _s = new T.Vector3();
+  function inst(group, key, geo, mat, x, y, z, ry, sc, rx, rz) {
+    const k = group.uuid + '|' + key;
+    let b = batches.get(k);
+    if (!b) { b = { group, geo, mat, list: [] }; batches.set(k, b); }
+    _e.set(rx || 0, ry || 0, rz || 0); _q.setFromEuler(_e);
+    _s.set(1, 1, 1).multiplyScalar(sc || 1);
+    b.list.push(new T.Matrix4().compose(_v.set(x, y, z), _q, _s));
+  }
+  function flush() {
+    for (const b of batches.values()) {
+      const m = new T.InstancedMesh(b.geo, b.mat, b.list.length);
+      b.list.forEach((mx, i) => m.setMatrixAt(i, mx));
+      m.castShadow = !LITE; m.receiveShadow = !LITE;
+      b.group.add(m);
     }
+    batches.clear();
+  }
+  const G = {}, M = {};
+  const geo = (k, f) => G[k] || (G[k] = f());
+  const mat = (k, f) => M[k] || (M[k] = f());
+  const std = (o) => new T.MeshStandardMaterial(Object.assign({ roughness: 0.6, metalness: 0 }, o));
 
-    function getNoodleTexture(variant) {
-      if (texCache['noodle_' + variant]) return texCache['noodle_' + variant];
-      const c = document.createElement('canvas');
-      c.width = 256;
-      c.height = 256;
-      const ctx = c.getContext('2d');
+  function add(group, mesh, x, y, z, ry) {
+    mesh.position.set(x, y, z); if (ry) mesh.rotation.y = ry;
+    mesh.castShadow = !LITE; mesh.receiveShadow = !LITE; group.add(mesh); return mesh;
+  }
+  const box = (w, h, d, m) => new T.Mesh(new T.BoxGeometry(w, h, d), m);
 
-      const map = {
-        haohao_pink: { bg: '#ec4899', oval: '#fde047', fg: '#be185d', title: 'Hảo Hảo', sub: 'TÔM CHUA CAY' },
-        bamien:      { bg: '#dc2626', oval: '#facc15', fg: '#991b1b', title: '3 MIỀN', sub: 'MÌ TÔM CHUA CAY' },
-        omachi:      { bg: '#f59e0b', oval: '#b91c1c', fg: '#ffffff', title: 'Omachi', sub: 'XỐT BÒ HẦM' },
-        poca:        { bg: '#dc2626', oval: '#1d4ed8', fg: '#fde047', title: 'Poca', sub: 'SNACK KHOAI TÂY' },
-        lays:        { bg: '#facc15', oval: '#dc2626', fg: '#ffffff', title: "Lay's", sub: 'KHOAI TÂY TỰ NHIÊN' },
-        oishi:       { bg: '#16a34a', oval: '#fde047', fg: '#14532d', title: 'Oishi', sub: 'SNACK BẮP NGỌT' },
-        oishi_red:   { bg: '#ea580c', oval: '#ffffff', fg: '#dc2626', title: 'Oishi', sub: 'SNACK TÔM CAY' }
-      };
-      const cfg = map[variant] || map.haohao_pink;
+  // ======================================================================
+  // 3. SẢN PHẨM
+  // ======================================================================
+  // Chai PET tiện tròn (lathe) – kích cỡ: 's' 330ml, 'm' 500ml, 'l' 1.5L
+  const SIZES = { s: [0.032, 0.2], m: [0.036, 0.24], l: [0.05, 0.34], xl: [0.07, 0.32] };
+  function petGeo(size) {
+    return geo('pet_' + size, () => {
+      const [r, h] = SIZES[size];
+      const p = [[0, 0], [r * 0.85, 0], [r, h * 0.04], [r, h * 0.55], [r * 0.93, h * 0.62], [r * 0.55, h * 0.78], [r * 0.38, h * 0.86], [r * 0.38, h * 0.9], [0, h * 0.9]]
+        .map(([a, b]) => new T.Vector2(a, b));
+      return new T.LatheGeometry(p, 14);
+    });
+  }
+  function bottle(group, sku, size, x, y, z, ry) {
+    const b = BR[sku], [r, h] = SIZES[size];
+    inst(group, 'pet_' + sku + size, petGeo(size), mat('liq_' + sku, () => std({ color: b.liquid, roughness: 0.15, metalness: 0.05, transparent: true, opacity: 0.9 })), x, y, z, ry);
+    inst(group, 'lab_' + sku + size, geo('lab_' + size, () => new T.CylinderGeometry(r * 1.02, r * 1.02, h * 0.26, 14, 1, true)),
+      mat('labm_' + sku, () => std({ map: labelTex(sku), roughness: 0.4, side: T.DoubleSide })), x, y + h * 0.36, z, ry);
+    inst(group, 'cap_' + sku + size, geo('cap_' + size, () => new T.CylinderGeometry(r * 0.42, r * 0.42, h * 0.08, 10)),
+      mat('capm_' + sku, () => std({ color: b.cap || 0xffffff, roughness: 0.4 })), x, y + h * 0.94, z);
+  }
+  // Chai thuỷ tinh nước mắm / tương ớt
+  function sauce(group, sku, x, y, z) {
+    const b = BR[sku];
+    const g = geo('sauce', () => new T.LatheGeometry([[0, 0], [0.034, 0], [0.036, 0.02], [0.036, 0.13], [0.018, 0.19], [0.014, 0.23], [0, 0.23]].map(([a, c]) => new T.Vector2(a, c)), 12));
+    inst(group, 'sauce_' + sku, g, mat('sliq_' + sku, () => std({ color: b.liquid, roughness: 0.1, metalness: 0.1, transparent: true, opacity: 0.92 })), x, y, z);
+    inst(group, 'slab_' + sku, geo('slab', () => new T.CylinderGeometry(0.037, 0.037, 0.07, 12, 1, true)), mat('labm_' + sku, () => std({ map: labelTex(sku), roughness: 0.4, side: T.DoubleSide })), x, y + 0.07, z);
+    inst(group, 'scap_' + sku, geo('scap', () => new T.CylinderGeometry(0.016, 0.016, 0.03, 8)), mat('capm_' + sku, () => std({ color: b.cap })), x, y + 0.245, z);
+  }
+  function can(group, x, y, z) {
+    inst(group, 'can', geo('can', () => new T.CylinderGeometry(0.045, 0.045, 0.1, 14)), mat('canm', () => [
+      std({ map: tex('ongtho', 256, 128, (c, w, h) => { c.fillStyle = '#fff7e0'; c.fillRect(0, 0, w, h); c.fillStyle = '#1e3a8a'; c.fillRect(0, 0, w, 26); c.fillRect(0, h - 26, w, 26); centerText(c, 'ÔNG THỌ', w / 2, h / 2, 230, 40, '#b91c1c'); }), metalness: 0.3, roughness: 0.4 }),
+      std({ color: 0xcbd5e1, metalness: 0.8, roughness: 0.3 }), std({ color: 0xcbd5e1, metalness: 0.8, roughness: 0.3 })]), x, y + 0.05, z);
+  }
+  function cup(group, k, x, y, z, ry) {
+    inst(group, 'cup_' + k, geo('cupg', () => new T.CylinderGeometry(0.058, 0.044, 0.1, 16, 1, true)), mat('cupm_' + k, () => std({ map: cupTex(k), side: T.DoubleSide, roughness: 0.5 })), x, y + 0.05, z, ry);
+    inst(group, 'lid', geo('lid', () => new T.CylinderGeometry(0.06, 0.06, 0.006, 16)), mat('lidm', () => std({ color: 0xf8fafc, metalness: 0.5, roughness: 0.3 })), x, y + 0.102, z);
+  }
+  function pack(group, k, x, y, z, ry, rx) { // gói mì / bim bim đặt nghiêng mặt trước
+    inst(group, 'pack_' + k, geo('packg', () => new T.BoxGeometry(0.17, 0.12, 0.045)),
+      mat('packm_' + k, () => { const f = std({ map: packTex(k), roughness: 0.35, metalness: 0.15 }), s = std({ color: PACKS[k].bg, roughness: 0.4 }); return [s, s, s, s, f, f]; }), x, y + 0.06, z, ry, 1, rx);
+  }
+  function chip(group, k, x, y, z, ry, sc) { // bịch snack phồng
+    inst(group, 'chip_' + k, geo('chipg', () => { const g = new T.BoxGeometry(0.16, 0.22, 0.06, 4, 4, 1); const p = g.attributes.position;
+        for (let i = 0; i < p.count; i++) { const x = p.getX(i) / 0.08, y = p.getY(i) / 0.11; p.setZ(i, p.getZ(i) * (1 - 0.55 * x * x) * (1 - 0.35 * y * y) * 1.6); } g.computeVertexNormals(); return g; }),
+      mat('chipm_' + k, () => { const f = std({ map: packTex(k), roughness: 0.25, metalness: 0.25 }), sd = std({ color: PACKS[k].bg, roughness: 0.3, metalness: 0.2 }); return [sd, sd, sd, sd, f, f]; }), x, y + 0.11 * (sc || 1), z, ry, sc, -0.12);
+  }
+  function carton(group, k, x, y, z, w, h, d) {
+    w = w || 0.46; h = h || 0.25; d = d || 0.36;
+    const f = std({ map: cartonTex(k), roughness: 0.55 }), s = std({ map: cartonSideTex(k), roughness: 0.6 }), t = std({ color: BR[k].bg, roughness: 0.7 });
+    return add(group, box(w, h, d, [s, s, t, t, f, f]), x, y + h / 2, z);
+  }
+  function basket(group, color, w, h, d, x, y, z) {
+    const k = 'bsk_' + color;
+    const m = mat(k, () => std({ color, alphaMap: meshTex(), alphaTest: 0.5, side: T.DoubleSide, roughness: 0.5 }));
+    const none = mat('invisible', () => new T.MeshBasicMaterial({ visible: false }));
+    add(group, box(w, h, d, [m, m, none, m, m, m]), x, y + h / 2, z);
+    add(group, box(w + 0.01, 0.02, d + 0.01, mat(k + 'rim', () => std({ color, roughness: 0.45 }))), x, y + h, z); // viền
+  }
+  function bread(group, x, y, z, n) { // túi bánh mì: vài ổ vàng + túi nilon trong
+    for (let i = 0; i < (n || 3); i++)
+      inst(group, 'bun', geo('bun', () => { const g = new T.SphereGeometry(0.06, 12, 10); g.scale(1.25, 0.65, 1); return g; }),
+        mat('bunm', () => std({ color: 0xd9902b, roughness: 0.75 })), x + (i % 2 ? 0.04 : -0.04), y + 0.04 + i * 0.045, z + (i % 3 - 1) * 0.02, i);
+    inst(group, 'bag', geo('bagg', () => { const g = new T.SphereGeometry(0.11, 12, 10); g.scale(1, 1.15, 0.9); return g; }),
+      mat('bagm', () => std({ color: 0xffffff, transparent: true, opacity: 0.22, roughness: 0.1 })), x, y + 0.12, z);
+    inst(group, 'knot', geo('knot', () => new T.ConeGeometry(0.03, 0.08, 8)), mat('bagm'), x, y + 0.27, z);
+  }
+  function sachetStrip(group, k, x, y, z, len, rz) {
+    inst(group, 'sa_' + k + len, geo('sag' + len, () => { const g = new T.PlaneGeometry(0.15, 0.17 * len); g.translate(0, -0.085 * len, 0); return g; }),
+      mat('sam_' + k + len, () => { const t = sachetTex(k).clone(); t.needsUpdate = true; t.repeat.set(1, len / 4); t.offset.set(0, 1 - len / 4); return std({ map: t, side: T.DoubleSide, roughness: 0.35, metalness: 0.1 }); }), x, y, z, 0, 1, 0, rz);
+  }
 
-      ctx.fillStyle = cfg.bg;
-      ctx.fillRect(0, 0, 256, 256);
-      // Top & bottom crimped seal bands
-      ctx.fillStyle = 'rgba(0,0,0,0.18)';
-      ctx.fillRect(0, 0, 256, 18);
-      ctx.fillRect(0, 238, 256, 18);
-
-      ctx.fillStyle = cfg.oval;
-      ctx.beginPath();
-      ctx.ellipse(128, 108, 106, 56, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 4;
-      ctx.stroke();
-
-      ctx.fillStyle = cfg.fg;
-      ctx.font = '900 44px Inter, Arial, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(cfg.title, 128, 122);
-
-      // Golden chip/noodle graphic accent at bottom
-      ctx.fillStyle = '#fde047';
-      ctx.beginPath();
-      ctx.ellipse(128, 198, 72, 24, -0.1, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#7c2d12';
-      ctx.font = '800 17px Inter, Arial, sans-serif';
-      ctx.fillText(cfg.sub, 128, 204);
-
-      const tex = new THREE.CanvasTexture(c);
-      texCache['noodle_' + variant] = tex;
-      return tex;
+  // ======================================================================
+  // 4. KHUNG KỆ
+  // ======================================================================
+  const steel = () => mat('steel', () => std({ color: 0xe8ecf1, metalness: 0.35, roughness: 0.3 }));
+  function steelRack(group, x, z, w, d, h, levels) {
+    const ys = [];
+    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([a, b]) => {
+      add(group, new T.Mesh(geo('post' + h, () => new T.CylinderGeometry(0.015, 0.015, h, 8)), steel()), x + a * (w / 2 - 0.02), h / 2 + 0.05, z + b * (d / 2 - 0.02));
+      add(group, new T.Mesh(geo('wheel', () => new T.CylinderGeometry(0.03, 0.03, 0.025, 12)), mat('rubber', () => std({ color: 0x111827, roughness: 0.8 }))), x + a * (w / 2 - 0.02), 0.03, z + b * (d / 2 - 0.02)).rotation.z = Math.PI / 2;
+    });
+    for (let i = 0; i < levels; i++) {
+      const y = 0.12 + i * (h - 0.1) / (levels - 1 || 1);
+      add(group, box(w, 0.02, d, steel()), x, y, z);
+      add(group, box(w, 0.035, 0.01, steel()), x, y + 0.02, z + d / 2);
+      ys.push(y + 0.01);
     }
+    return ys;
+  }
+  function wireRack(group, x, z, w, d, h, levels) {
+    const red = mat('redwire', () => std({ color: 0xc81e1e, metalness: 0.5, roughness: 0.35 }));
+    const chrome = mat('chrome', () => std({ color: 0xe5e7eb, metalness: 0.8, roughness: 0.25, alphaMap: meshTex(), alphaTest: 0.5, side: T.DoubleSide }));
+    const ys = [];
+    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([a, b]) => add(group, new T.Mesh(geo('rpost' + h, () => new T.CylinderGeometry(0.016, 0.016, h, 8)), red), x + a * (w / 2), h / 2 + 0.05, z + b * (d / 2)));
+    for (let i = 0; i < levels; i++) {
+      const y = 0.15 + i * (h - 0.2) / (levels - 1);
+      add(group, box(w, 0.012, d, chrome), x, y, z);
+      add(group, box(w, 0.06, 0.012, chrome), x, y + 0.03, z + d / 2);
+      add(group, box(w, 0.015, 0.015, red), x, y + 0.06, z + d / 2);
+      ys.push(y + 0.008);
+    }
+    return ys;
+  }
+  const rnd = (a) => a[Math.floor(Math.random() * a.length)];
 
-    function getHouseholdLabelTexture(brand) {
-      if (texCache['hh_' + brand]) return texCache['hh_' + brand];
-      const c = document.createElement('canvas');
-      c.width = 256;
-      c.height = 256;
-      const ctx = c.getContext('2d');
+  // ======================================================================
+  // 5. DỰNG CẢNH
+  // ======================================================================
+  function buildWorld() {
+    // Đường + vỉa hè gạch
+    add(root, new T.Mesh(new T.PlaneGeometry(60, 40), std({ color: 0x565d68, roughness: 0.95 })), 0, -0.14, 6).rotation.x = -Math.PI / 2;
+    for (let x = -20; x < 20; x += 3) add(root, new T.Mesh(new T.PlaneGeometry(1.5, 0.12), new T.MeshBasicMaterial({ color: 0xf1f5f9 })), x, -0.135, 7).rotation.x = -Math.PI / 2;
+    const side = add(root, box(16, 0.14, 4.6, std({ map: tileTex('sidewalk', '#c9c3b8', '#a8a196', 8, [10, 3]), roughness: 0.85 })), 0, -0.07, 2.3);
+    side.receiveShadow = true;
+    add(root, box(16, 0.16, 0.16, std({ color: 0x9ca3af, roughness: 0.8 })), 0, -0.06, 4.6);
 
-      if (brand === 'sunlight') {
-        ctx.fillStyle = '#84cc16';
-        ctx.fillRect(0, 0, 256, 256);
-        ctx.fillStyle = '#facc15';
-        ctx.beginPath();
-        ctx.ellipse(128, 118, 98, 62, -0.15, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 6;
-        ctx.stroke();
-        ctx.fillStyle = '#15803d';
-        ctx.font = '900 42px Inter, Arial, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('Sunlight', 128, 126);
-        ctx.fillStyle = '#ffffff';
-        ctx.font = '800 20px Inter, Arial, sans-serif';
-        ctx.fillText('NƯỚC RỬA CHÉN', 128, 212);
-      } else if (brand === 'cif') {
-        ctx.fillStyle = '#f8fafc';
-        ctx.fillRect(0, 0, 256, 256);
-        ctx.fillStyle = '#16a34a';
-        ctx.beginPath();
-        ctx.ellipse(128, 115, 86, 62, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#ffffff';
-        ctx.font = '900 58px Inter, Arial, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('Cif', 128, 134);
-        ctx.fillStyle = '#15803d';
-        ctx.font = '800 20px Inter, Arial, sans-serif';
-        ctx.fillText('KEM TẨY ĐA NĂNG', 128, 212);
-      } else if (brand === 'comfort_pink') {
-        ctx.fillStyle = '#f472b6';
-        ctx.fillRect(0, 0, 256, 256);
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.ellipse(128, 122, 102, 54, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#be185d';
-        ctx.font = '900 38px Inter, Arial, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('Comfort', 128, 132);
-        ctx.fillStyle = '#fdf2f8';
-        ctx.font = '800 19px Inter, Arial, sans-serif';
-        ctx.fillText('NƯỚC XẢ VẢI', 128, 212);
-      } else if (brand === 'comfort_blue') {
-        ctx.fillStyle = '#1d4ed8';
-        ctx.fillRect(0, 0, 256, 256);
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.ellipse(128, 122, 102, 54, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#1e3a8a';
-        ctx.font = '900 38px Inter, Arial, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('Comfort', 128, 132);
-        ctx.fillStyle = '#dbeafe';
-        ctx.font = '800 19px Inter, Arial, sans-serif';
-        ctx.fillText('NƯỚC XẢ VẢI', 128, 212);
-      } else {
-        // Sunlight yellow refill pouch
-        ctx.fillStyle = '#facc15';
-        ctx.fillRect(0, 0, 256, 256);
-        ctx.fillStyle = '#16a34a';
-        ctx.beginPath();
-        ctx.ellipse(128, 118, 94, 52, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#fef08a';
-        ctx.font = '900 36px Inter, Arial, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('Sunlight', 128, 128);
-        ctx.fillStyle = '#713f12';
-        ctx.font = '800 19px Inter, Arial, sans-serif';
-        ctx.fillText('TÚI TIẾT KIỆM', 128, 212);
+    // Mặt tiền: tường thạch cao + khoảng mở cửa x∈[-2.75, 2.85], cao 2.75
+    const wall = mat('wall', () => std({ map: plasterTex(), roughness: 0.9 }));
+    add(root, box(3.6, 4.6, 0.3, wall), -4.55, 2.3, -0.15);
+    add(root, box(3.6, 4.6, 0.3, wall), 4.65, 2.3, -0.15);
+    add(root, box(5.6, 1.85, 0.3, wall), 0.05, 3.675, -0.15);
+    add(root, box(12.8, 0.3, 0.5, wall), 0.05, 4.65, -0.1);         // gờ mái
+    add(root, box(0.6, 4.6, 3.6, wall), -6.6, 2.3, -1.8);              // hông nhà trái
+    // Biển hiệu: nền trắng + 2 tấm ốp tối 2 bên
+    add(root, box(5.4, 1.15, 0.08, std({ map: signTex(), roughness: 0.35 })), 0.05, 3.42, 0.05);
+    add(root, box(1.25, 1.15, 0.08, std({ color: 0x3f4652, roughness: 0.5 })), -3.3, 3.42, 0.05);
+    add(root, box(1.25, 1.15, 0.08, std({ color: 0x3f4652, roughness: 0.5 })), 3.4, 3.42, 0.05);
+    add(root, box(8.0, 0.06, 0.12, std({ color: 0x2b313b })), 0.05, 2.83, 0.05);
+    // Khung cửa cuốn (thanh trên)
+    add(root, box(5.7, 0.12, 0.2, std({ color: 0x9aa3ad, metalness: 0.5, roughness: 0.4 })), 0.05, 2.72, 0.02);
+
+    // Nội thất: sàn, tường sau, trần + đèn
+    add(root, box(5.6, 0.04, 3.2, std({ map: tileTex('floor', '#eef0f3', '#c7ccd3', 6, [4, 2]), roughness: 0.4 })), 0.05, 0.02, -1.6);
+    add(root, box(5.6, 2.8, 0.1, std({ color: 0xe7e2d8, roughness: 0.9 })), 0.05, 1.4, -3.15);
+    add(root, box(0.1, 2.8, 3.2, std({ color: 0xe7e2d8, roughness: 0.9 })), -2.75, 1.4, -1.6);
+    add(root, box(0.1, 2.8, 3.2, std({ color: 0xe7e2d8, roughness: 0.9 })), 2.85, 1.4, -1.6);
+    add(root, box(5.6, 0.06, 3.2, std({ color: 0xf5f5f4 })), 0.05, 2.8, -1.6);
+    const ledM = new T.MeshBasicMaterial({ color: 0xffffff });
+    for (let i = 0; i < 4; i++) add(root, box(0.6, 0.02, 0.08, ledM), -1.8 + i * 1.25, 2.76, -0.6);
+    for (let i = 0; i < 3; i++) add(root, box(0.6, 0.02, 0.08, ledM), -1.2 + i * 1.25, 2.76, -2.0);
+    // Cửa nhỏ bên trái trong cùng
+    add(root, box(0.75, 1.9, 0.04, std({ color: 0x475569, roughness: 0.5 })), -2.2, 0.97, -3.08);
+  }
+
+  function buildBackShelves() {
+    // Tường kệ chai phía sau (6 tầng) + kệ bên phải trong cửa hàng
+    const shelfM = mat('shelfwood', () => std({ color: 0xd1d5db, metalness: 0.4, roughness: 0.4 }));
+    const skus = ['pepsi', 'coca', 'sevenup', 'sting', 'teaplus', 'aquafina', 'fanta', 'mirinda', 'sprite', 'lavie', 'namngu', 'soy', 'chinsu'];
+    for (let l = 0; l < 6; l++) {
+      const y = 0.32 + l * 0.33;
+      add(root, box(5.3, 0.025, 0.36, shelfM), 0.05, y, -2.9);
+      const sku = skus[(l * 3) % skus.length], sku2 = skus[(l * 3 + 4) % skus.length];
+      for (let i = 0; i < 52; i++) {
+        const x = -2.5 + i * 0.1;
+        if (l < 2 && x > 1.2) continue; // chỗ quầy
+        const s = i % 13 < 7 ? sku : sku2;
+        if (BR[s].liquid !== undefined && ['namngu', 'soy', 'chinsu'].includes(s)) sauce(root, s, x, y + 0.012, -2.85);
+        else bottle(root, s, 's', x, y + 0.012, -2.85);
       }
-
-      const tex = new THREE.CanvasTexture(c);
-      texCache['hh_' + brand] = tex;
-      return tex;
     }
+    // Quầy thu ngân + máy POS + QR (bên phải, trong)
+    add(root, box(1.3, 0.95, 0.55, std({ color: 0xd6c3a3, roughness: 0.7 })), 2.05, 0.495, -1.35);
+    add(root, box(1.36, 0.04, 0.6, std({ color: 0xf1f5f9, roughness: 0.3 })), 2.05, 0.99, -1.35);
+    const pos = add(root, box(0.42, 0.3, 0.03, [0, 0, 0, 0, 1, 0].map(i => i ? std({ map: posTex(), emissive: 0x1e3a8a, emissiveIntensity: 0.4 }) : std({ color: 0x111827 }))), 2.25, 1.24, -1.3, -0.25);
+    add(root, box(0.06, 0.14, 0.06, std({ color: 0x111827 })), 2.25, 1.06, -1.33);
+    add(root, box(0.13, 0.2, 0.012, std({ map: qrTex() })), 1.7, 1.11, -1.18, 0.15);
+    pos.castShadow = false;
+    // Hàng hoá trên kệ cao bên phải: lon sữa + bao gạo
+    const hi = add(root, box(1.4, 0.03, 0.5, shelfM), 2.1, 2.05, -0.75);
+    for (let c = 0; c < 4; c++) for (let r = 0; r < 3; r++) can(root, 1.55 + c * 0.1, 2.07 + r * 0.1, -0.6);
+    for (let c = 0; c < 3; c++) for (let r = 0; r < 3; r++) can(root, 1.6 + c * 0.1, 2.07 + r * 0.1, -0.78);
+    const rice = mat('rice', () => std({ color: 0xcdb48c, roughness: 0.95 }));
+    for (let i = 0; i < 4; i++) { const s = add(root, new T.Mesh(geo('sack', () => { const g = new T.SphereGeometry(0.3, 14, 10); g.scale(1, 0.32, 0.6); return g; }), rice), 2.42, 2.12 + i * 0.13, -0.7); s.rotation.y = i * 0.2; }
+    void hi;
+  }
 
-    function getCondimentLabelTexture(brand) {
-      if (texCache['cond_' + brand]) return texCache['cond_' + brand];
-      const c = document.createElement('canvas');
-      c.width = 256;
-      c.height = 128;
-      const ctx = c.getContext('2d');
-      if (brand === 'namngu') {
-        ctx.fillStyle = '#fef08a';
-        ctx.fillRect(0, 0, 256, 128);
-        ctx.fillStyle = '#991b1b';
-        ctx.font = '900 34px Inter, Arial, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('NAM NGƯ', 128, 56);
-        ctx.fillStyle = '#78350f';
-        ctx.font = '800 20px Inter, Arial, sans-serif';
-        ctx.fillText('NƯỚC MẮM', 128, 96);
-      } else if (brand === 'chinsu') {
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, 256, 128);
-        ctx.fillStyle = '#dc2626';
-        ctx.font = '900 36px Inter, Arial, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('CHIN-SU', 128, 56);
-        ctx.fillStyle = '#b91c1c';
-        ctx.font = '800 20px Inter, Arial, sans-serif';
-        ctx.fillText('TƯƠNG ỚT', 128, 96);
-      } else {
-        ctx.fillStyle = '#facc15';
-        ctx.fillRect(0, 0, 256, 128);
-        ctx.fillStyle = '#1e293b';
-        ctx.font = '900 32px Inter, Arial, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('XÌ DẦU', 128, 56);
-        ctx.fillStyle = '#991b1b';
-        ctx.font = '800 20px Inter, Arial, sans-serif';
-        ctx.fillText('NƯỚC TƯƠNG', 128, 96);
+  function buildSachets() {
+    // 2 tầng dây gói treo ngang cửa
+    const ks = Object.keys(SACHETS).filter(k => !k.startsWith('snack'));
+    for (let i = 0; i < 30; i++) {
+      const x = -1.95 + i * 0.16, k = ks[Math.floor(i / 2) % ks.length];
+      sachetStrip(root, k, x, 2.66, -0.32, 3, (Math.random() - 0.5) * 0.04);
+    }
+    // cụm snack treo phía trái
+    for (let i = 0; i < 6; i++) sachetStrip(root, i % 2 ? 'snackg' : 'snacko', -2.55 + i * 0.16, 2.3, -0.12, 4, (Math.random() - 0.5) * 0.05);
+    // thanh treo
+    add(root, new T.Mesh(new T.CylinderGeometry(0.01, 0.01, 4.9, 6), steel()), 0.4, 2.67, -0.32).rotation.z = Math.PI / 2;
+    add(root, new T.Mesh(new T.CylinderGeometry(0.01, 0.01, 1.0, 6), steel()), -2.15, 2.31, -0.12).rotation.z = Math.PI / 2;
+  }
+
+  function buildCartonTower() {
+    // Cột thùng giữa (theo ảnh mẫu)
+    const cols = [
+      { x: -0.12, items: ['coca', 'coca', 'coca', 'thmilk', 'vinamilk'] },
+      { x: 0.36, items: ['pepsi', 'pepsi', 'pepsi'] },
+      { x: 0.84, items: ['sevenup', 'sevenup', 'greenbox', 'greenbox', 'milo'] },
+      { x: 1.32, items: ['fanta', 'fanta', 'orangebox', 'orangebox'] },
+      { x: 1.8, items: ['chocopie', 'chocopie', 'chocopie', 'chocopie', 'chocopie'] }
+    ];
+    cols.forEach(c => c.items.forEach((k, i) => carton(root, k, c.x, 0.04 + i * 0.255, -0.62, 0.46, 0.25, 0.36)));
+    // Chai 1.5L xếp dưới chân tháp (2 hàng)
+    const pets = ['sevenup', 'sevenup', 'sevenup', 'coca', 'coca', 'coca', 'coca', 'pepsi', 'pepsi', 'coca', 'sevenup'];
+    for (let r = 0; r < 2; r++) pets.forEach((s, i) => bottle(root, s, 'l', -0.25 + i * 0.105, 0.04, -0.3 + r * 0.11));
+    // Thùng Hảo Hảo + Omachi phía trước
+    carton(root, 'omachi', -0.42, 0, 0.42, 0.44, 0.3, 0.36);
+    carton(root, 'haohao', -0.42, 0.3, 0.42, 0.44, 0.3, 0.36);
+  }
+
+  function buildLeftRacks() {
+    // Kệ inox 3 tầng (giữa trái)
+    const A = steelRack(root, -1.55, 0.6, 1.55, 0.6, 1.3, 4);
+    // tầng 1: chai PET đứng
+    ['coca', 'coca', 'coca', 'fanta', 'fanta', 'fanta', 'sevenup', 'sevenup', 'sevenup', 'lavie', 'lavie', 'lavie', 'lavie'].forEach((s, i) => {
+      bottle(root, s, 'l', -2.25 + i * 0.115, A[0], 0.72); bottle(root, s, 'l', -2.25 + i * 0.115, A[0], 0.55);
+    });
+    // tầng 2: rổ nhựa + mì ly
+    ['#f472b6', '#facc15', '#fb923c', '#f472b6'].forEach((c, i) => basket(root, c, 0.36, 0.1, 0.5, -2.08 + i * 0.37, A[1], 0.6));
+    for (let i = 0; i < 12; i++) for (let r = 0; r < 2; r++) cup(root, ['haohao', 'omachi', 'kokomi', 'bamien'][i % 4], -2.2 + i * 0.12, A[1] + 0.04, 0.48 + r * 0.22);
+    // tầng 3: gói mì xếp nghiêng
+    const pk = ['kokomi', 'omachi', 'bamien', 'bamien', 'haohao', 'milikket', 'haohao'];
+    for (let i = 0; i < 8; i++) for (let r = 0; r < 3; r++) pack(root, pk[i % pk.length], -2.2 + i * 0.185, A[2] + r * 0.004, 0.42 + r * 0.14, 0, -0.35);
+    for (let i = 0; i < 8; i++) pack(root, pk[(i + 2) % pk.length], -2.2 + i * 0.185, A[2] + 0.1, 0.62, 0, -0.35);
+    // tầng 4: dầu ăn + nước mắm + hũ
+    for (let i = 0; i < 4; i++) bottle(root, i < 1 ? 'neptune' : 'simply', 'xl', -2.2 + i * 0.16, A[3], 0.6);
+    for (let i = 0; i < 4; i++) sauce(root, i % 2 ? 'namngu' : 'soy', -1.55 + i * 0.09, A[3], 0.62);
+    for (let i = 0; i < 4; i++) sauce(root, 'chinsu', -1.15 + i * 0.09, A[3], 0.62);
+    for (let i = 0; i < 4; i++) cup(root, 'kokomi', -0.98 + i * 0.13 - 0.13, A[3], 0.45);
+
+    // Kệ inox 2 tầng (trái ngoài)
+    const B = steelRack(root, -3.15, 0.85, 1.4, 0.6, 0.9, 3);
+    for (let i = 0; i < 11; i++) for (let r = 0; r < 3; r++) cup(root, ['haohao', 'omachi', 'bamien', 'kokomi'][(i + r) % 4], -3.75 + i * 0.12, B[2], 0.66 + r * 0.17);
+    for (let i = 0; i < 7; i++) for (let r = 0; r < 3; r++) pack(root, ['haohao', 'omachi', 'kokomi', 'bamien'][(i + r) % 4], -3.7 + i * 0.185, B[1] + r * 0.004, 0.66 + r * 0.14, 0, -0.35);
+    for (let i = 0; i < 7; i++) for (let r = 0; r < 2; r++) pack(root, ['bamien', 'haohao', 'omachi'][(i + r) % 3], -3.7 + i * 0.185, B[0], 0.7 + r * 0.16, 0, -0.35);
+    
+
+    // Lốc nước LaVie (bọc màng co) 2×2
+    const wrap = mat('wrap', () => std({ color: 0xffffff, transparent: true, opacity: 0.18, roughness: 0.05 }));
+    for (let sx = 0; sx < 2; sx++) for (let sy = 0; sy < 2; sy++) {
+      const cx = -4.3 + sx * 0.0, cz = 0.75 + sx * 0.42, cy = sy * 0.36;
+      for (let a = 0; a < 3; a++) for (let b = 0; b < 4; b++) bottle(root, 'lavie', 'm', cx - 0.14 + b * 0.093, cy, cz - 0.09 + a * 0.09);
+      add(root, box(0.4, 0.3, 0.3, wrap), cx, cy + 0.15, cz).castShadow = false;
+    }
+  }
+
+  function buildHotzoneBefore() {
+    // Bàn inox trưng bày + rổ bánh mì / snack (Hot-zone HIỆN TRẠNG)
+    const g = beforeG;
+    const tx = 2.05, tz = 0.7;
+    add(g, box(2.1, 0.035, 0.85, steel()), tx, 0.74, tz);
+    add(g, box(2.1, 0.02, 0.8, steel()), tx, 0.22, tz);
+    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([a, b]) => add(g, box(0.035, 0.74, 0.035, steel()), tx + a * 1.02, 0.37, tz + b * 0.4));
+    // trên bàn
+    bread(g, 1.18, 0.76, 0.6, 3); bread(g, 1.3, 0.76, 0.85, 3); bread(g, 1.42, 0.76, 0.6, 2);
+    const top = [['#d71920', 'chip'], ['#f5efe0', 'bread'], ['#f5efe0', 'chip2'], ['#2563eb', 'bread'], ['#d71920', 'bread']];
+    top.forEach(([c, what], i) => {
+      const x = 1.68 + i * 0.36;
+      basket(g, c, 0.33, 0.13, 0.42, x, 0.757, tz);
+      if (what === 'chip') { chip(g, 'poca', x - 0.08, 0.77, tz, -0.1, 0.9); chip(g, 'poca', x + 0.08, 0.77, tz + 0.03, 0.15, 0.9); }
+      else if (what === 'chip2') { chip(g, 'poca', x - 0.06, 0.77, tz, 0.1, 0.9); bread(g, x + 0.08, 0.77, tz, 2); }
+      else { bread(g, x - 0.07, 0.77, tz - 0.05, 2); bread(g, x + 0.07, 0.77, tz + 0.06, 2); }
+    });
+    // dưới bàn
+    basket(g, '#111827', 0.55, 0.3, 0.42, 1.38, 0.235, tz);
+    basket(g, '#f5efe0', 0.5, 0.14, 0.38, 1.38, 0.54, tz); bread(g, 1.3, 0.55, tz, 2); bread(g, 1.46, 0.55, tz, 2);
+    basket(g, '#d71920', 0.34, 0.18, 0.34, 1.86, 0.235, tz - 0.05); chip(g, 'oishir', 1.86, 0.25, tz - 0.05, 0, 0.7);
+    basket(g, '#16a34a', 0.34, 0.18, 0.34, 2.24, 0.235, tz - 0.05); chip(g, 'oishi', 2.24, 0.25, tz - 0.05, 0, 0.7);
+    // rổ lớn dưới đất phía trước
+    basket(g, '#f472b6', 0.42, 0.38, 0.42, 2.55, 0, 1.05); bread(g, 2.48, 0.25, 1.0, 3); bread(g, 2.62, 0.25, 1.1, 3);
+    basket(g, '#86efac', 0.44, 0.36, 0.44, 3.02, 0, 1.0); bread(g, 2.95, 0.24, 0.95, 3); bread(g, 3.1, 0.24, 1.05, 3);
+  }
+
+  function buildRightRack() {
+    // Kệ lưới đỏ 4 tầng (bên phải)
+    const x = 3.55, z = 0.6;
+    const L = wireRack(root, x, z, 0.95, 0.5, 1.6, 4);
+    ['sunlight', 'cif', 'comfortp', 'comfortb', 'comfortp'].forEach((k, i) => jug(root, k, x - 0.38 + i * 0.19, L[0], z + 0.02));
+    ['sunlightr', 'omoP', 'comfortb2', 'sunlightr', 'omoP'].forEach((k, i) => pouch(root, k, x - 0.38 + i * 0.19, L[1], z + 0.05));
+    for (let i = 0; i < 9; i++) sauce(root, ['namngu', 'chinsu', 'soy'][i % 3], x - 0.4 + i * 0.1, L[2], z + 0.1);
+    for (let i = 0; i < 9; i++) sauce(root, ['soy', 'namngu', 'chinsu'][i % 3], x - 0.4 + i * 0.1, L[2], z - 0.08);
+    ['lays', 'lays', 'oishir', 'swing', 'oishi'].forEach((k, i) => chip(root, k, x - 0.38 + i * 0.19, L[3], z + 0.05, (i - 2) * 0.08, 1.05));
+    // cột điện
+    add(root, new T.Mesh(new T.CylinderGeometry(0.12, 0.14, 5.5, 14), std({ color: 0xbfc5cc, roughness: 0.6 })), 4.85, 2.7, 1.2);
+  }
+  const JUG = { sunlight: [0x84cc16, 0xfacc15, 'Sunlight', '#15803d', '#d9f99d'], cif: [0xf8fafc, 0x16a34a, 'Cif', '#16a34a', '#ffffff'], comfortp: [0xf472b6, 0xbe185d, 'Comfort', '#be185d', '#fdf2f8'], comfortb: [0x3b5bdb, 0x1e3a8a, 'Comfort', '#1e3a8a', '#dbeafe'] };
+  function jug(group, k, x, y, z) {
+    const [body, cap, t, fg, bg] = JUG[k];
+    const bm = mat('jug_' + k, () => std({ color: body, roughness: 0.3 }));
+    add(group, box(0.13, 0.26, 0.1, bm), x - 0.01, y + 0.13, z);
+    add(group, box(0.03, 0.14, 0.05, bm), x + 0.07, y + 0.15, z);
+    add(group, new T.Mesh(geo('jcap', () => new T.CylinderGeometry(0.025, 0.028, 0.04, 10)), mat('jcap_' + k, () => std({ color: cap }))), x - 0.03, y + 0.28, z);
+    add(group, new T.Mesh(geo('jlab', () => new T.PlaneGeometry(0.11, 0.14)), mat('jl_' + k, () => std({ map: tex('jl_' + k, 128, 160, (c, w, h) => { c.fillStyle = bg; c.fillRect(0, 0, w, h); centerText(c, t, w / 2, h / 2, w - 10, 30, fg); }) }))), x - 0.01, y + 0.13, z + 0.051);
+  }
+  const POUCH = { sunlightr: ['#facc15', '#15803d', 'Sunlight'], omoP: ['#1d4ed8', '#ffffff', 'OMO'], comfortb2: ['#38bdf8', '#0c4a6e', 'Comfort'] };
+  function pouch(group, k, x, y, z) {
+    const [bg, fg, t] = POUCH[k];
+    const f = mat('pou_' + k, () => std({ map: tex('pou_' + k, 128, 192, (c, w, h) => { c.fillStyle = bg; c.fillRect(0, 0, w, h); c.fillStyle = 'rgba(255,255,255,.25)'; c.fillRect(0, 0, w, 20); centerText(c, t, w / 2, h / 2, w - 12, 30, fg); }), roughness: 0.3, metalness: 0.1 }));
+    add(group, box(0.15, 0.22, 0.06, f), x, y + 0.11, z);
+    add(group, new T.Mesh(geo('spout', () => new T.CylinderGeometry(0.012, 0.014, 0.04, 8)), mat('white', () => std({ color: 0xffffff }))), x + 0.04, y + 0.235, z).rotation.z = -0.4;
+  }
+
+  function canB(group, sku, x, y, z) { // lon 330ml theo thương hiệu
+    inst(group, 'canb_' + sku, geo('canb', () => new T.CylinderGeometry(0.033, 0.033, 0.12, 14)),
+      mat('canbm_' + sku, () => [std({ map: labelTex(sku), metalness: 0.45, roughness: 0.3 }), std({ color: 0xd1d5db, metalness: 0.9, roughness: 0.25 }), std({ color: 0xd1d5db, metalness: 0.9, roughness: 0.25 })]), x, y + 0.06, z);
+  }
+  // Xếp 1 tầng: mỗi mục [sku, kiểu 'can'|'s'|'m'|'l', số mặt]
+  function fillShelf(group, items, x0, y, z, depth) {
+    const W = { can: 0.072, s: 0.07, m: 0.078, l: 0.106 };
+    let x = x0;
+    items.forEach(([sku, t, n]) => {
+      for (let i = 0; i < n; i++) {
+        for (let d = 0; d < depth; d++) t === 'can' ? canB(group, sku, x + W[t] / 2, y, z - d * 0.13) : bottle(group, sku, t, x + W[t] / 2, y, z - d * 0.13);
+        x += W[t];
       }
-      const tex = new THREE.CanvasTexture(c);
-      texCache['cond_' + brand] = tex;
-      return tex;
-    }
+    });
+  }
+  const headTex = (key, bg, l1, l2, c1, c2) => tex(key, 512, 160, (c, w, h) => {
+    const g = c.createLinearGradient(0, 0, 0, h); g.addColorStop(0, bg[0]); g.addColorStop(1, bg[1]); c.fillStyle = g; c.fillRect(0, 0, w, h);
+    centerText(c, l1, w / 2, h * 0.42, w - 40, 70, c1); if (l2) centerText(c, l2, w / 2, h * 0.8, w - 60, 26, c2, 800);
+  });
 
-    function getMeshBasketTexture(hexColor) {
-      if (texCache['basket_' + hexColor]) return texCache['basket_' + hexColor];
-      const c = document.createElement('canvas');
-      c.width = 256;
-      c.height = 128;
-      const ctx = c.getContext('2d');
-      ctx.fillStyle = hexColor;
-      ctx.fillRect(0, 0, 256, 128);
-      // Solid top rim & bottom band
-      ctx.fillStyle = 'rgba(255,255,255,0.22)';
-      ctx.fillRect(0, 0, 256, 16);
-      // Woven lattice holes
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.42)';
-      for (let y = 24; y < 114; y += 16) {
-        for (let x = 10; x < 246; x += 18) {
-          ctx.fillRect(x, y, 10, 10);
-        }
-      }
-      const tex = new THREE.CanvasTexture(c);
-      texCache['basket_' + hexColor] = tex;
-      return tex;
-    }
+  function buildHotzoneAfter() {
+    // SAU ACTION: Tủ lạnh VC + Kệ CVS tại Hot-zone (theo ảnh mẫu) – chỉ hiện khi công bố
+    const g = afterG;
+    // ---------------- TỦ LẠNH VC: thân đen, cửa kính, hộp đèn, 6 tầng, lưới tản nhiệt ----------------
+    const cx = 1.3, cz = 0.75, W = 0.8, H = 2.1, D = 0.7;
+    const black = std({ color: 0x15171b, roughness: 0.35, metalness: 0.3 });
+    add(g, box(0.05, H, D, black), cx - W / 2 + 0.025, H / 2, cz);
+    add(g, box(0.05, H, D, black), cx + W / 2 - 0.025, H / 2, cz);
+    add(g, box(W, 0.06, D, black), cx, H - 0.03, cz);
+    // hộp đèn đầu tủ
+    const head = headTex('vc_head', ['#0b1630', '#0a0f1f'], 'PEPSI', 'TỦ VC • PURITY & FULL CHARGE', '#3b82f6', '#e2e8f0');
+    add(g, box(W, 0.3, D, black), cx, H - 0.21, cz);
+    add(g, box(W - 0.04, 0.26, 0.02, std({ map: head, emissive: 0xffffff, emissiveMap: head, emissiveIntensity: 0.6 })), cx, H - 0.21, cz + D / 2 + 0.005);
+    // lưới tản nhiệt + đế
+    add(g, box(W, 0.3, D, black), cx, 0.15, cz);
+    const grill = tex('grill', 256, 96, (c, w, h) => { c.fillStyle = '#0b0c0f'; c.fillRect(0, 0, w, h); c.fillStyle = '#2a2d33'; for (let x = 8; x < w; x += 12) c.fillRect(x, 10, 6, h - 20); });
+    add(g, box(W - 0.06, 0.22, 0.01, std({ map: grill, roughness: 0.8 })), cx, 0.15, cz + D / 2 + 0.005);
+    // lưng sáng
+    add(g, box(W - 0.1, H - 0.66, 0.02, std({ color: 0xf1f5f9, emissive: 0xffffff, emissiveIntensity: 0.45 })), cx, 0.3 + (H - 0.66) / 2, cz - D / 2 + 0.03);
+    const rowsVC = [
+      [['sting', 's', 4], ['mirinda', 's', 3], ['sevenup', 's', 3]],
+      [['pepsi', 'can', 5], ['sevenup', 'can', 5]],
+      [['sting', 'm', 4], ['mirinda', 'm', 5]],
+      [['aquafina', 'm', 5], ['teaplus', 'm', 4]],
+      [['pepsi', 'm', 5], ['sevenup', 'm', 4]],
+      [['pepsi', 'l', 3], ['sevenup', 'l', 2], ['mirinda', 'l', 2]]
+    ];
+    rowsVC.forEach((items, r) => {
+      const y = 1.66 - r * 0.25 - (r === 5 ? 0.12 : 0);
+      add(g, box(W - 0.1, 0.012, D - 0.12, std({ color: 0xe2e8f0, metalness: 0.4, roughness: 0.3 })), cx, y, cz);
+      add(g, box(W - 0.1, 0.035, 0.008, std({ color: 0x1d4ed8 })), cx, y + 0.012, cz + D / 2 - 0.07);
+      fillShelf(g, items, cx - (W - 0.12) / 2, y + 0.006, cz + 0.2, 3);
+    });
+    // cửa kính viền đen + tay nắm
+    const frame = std({ color: 0x0b0c0f, roughness: 0.4 });
+    add(g, box(W, 0.05, 0.03, frame), cx, H - 0.38, cz + D / 2 + 0.02);
+    add(g, box(W, 0.05, 0.03, frame), cx, 0.32, cz + D / 2 + 0.02);
+    add(g, box(0.05, H - 0.7, 0.03, frame), cx - W / 2 + 0.025, 0.32 + (H - 0.7) / 2, cz + D / 2 + 0.02);
+    add(g, box(0.05, H - 0.7, 0.03, frame), cx + W / 2 - 0.025, 0.32 + (H - 0.7) / 2, cz + D / 2 + 0.02);
+    add(g, box(W - 0.1, H - 0.72, 0.01, std({ color: 0xdbeafe, transparent: true, opacity: 0.1, roughness: 0.05, metalness: 0.6 })), cx, 0.32 + (H - 0.7) / 2, cz + D / 2 + 0.02).castShadow = false;
+    add(g, box(0.025, 0.55, 0.03, std({ color: 0xf8fafc, metalness: 0.6, roughness: 0.2 })), cx - W / 2 + 0.08, 1.1, cz + D / 2 + 0.05);
+    const coolLight = new T.PointLight(0xe0ecff, 0.5, 1.8); coolLight.position.set(cx, 1.1, cz + 0.8); g.add(coolLight);
 
-    function getBottleLabelTexture(sku) {
-      if (texCache['sku_' + sku]) return texCache['sku_' + sku];
-      const c = document.createElement('canvas');
-      c.width = 256;
-      c.height = 128;
-      const ctx = c.getContext('2d');
+    // ---------------- KỆ CVS: khung trắng, hông xanh, băng rôn xanh, 4 mâm ----------------
+    const kx = 2.42, kz = 0.75, KW = 0.95, KH = 1.3; // kệ CVS 4 mâm, thấp hơn tủ VC (6 mâm)
+    const white = std({ color: 0xf8fafc, roughness: 0.4 }), blue = std({ color: 0x0b4ea2, roughness: 0.35, metalness: 0.2 });
+    add(g, box(KW, KH, 0.03, white), kx, KH / 2, kz - 0.24);
+    add(g, box(0.05, KH, 0.5, blue), kx - KW / 2, KH / 2, kz);
+    add(g, box(0.05, KH, 0.5, blue), kx + KW / 2, KH / 2, kz);
+    const banner = headTex('cvs_head', ['#1d6fe0', '#0b4ea2'], 'ĐÃ CƠN KHÁT', 'PEPSI • 7UP • STING • MIRINDA', '#ffffff', '#fde047');
+    add(g, box(KW + 0.08, 0.34, 0.05, std({ map: banner, emissive: 0xffffff, emissiveMap: banner, emissiveIntensity: 0.25 })), kx, KH + 0.15, kz + 0.1);
+    add(g, box(KW, 0.1, 0.5, blue), kx, 0.05, kz);
+    const rowsCVS = [ // [cao độ mâm, hàng hoá] – từ trên xuống
+      [1.06, [['sting', 'can', 6], ['pepsi', 'can', 6]]],
+      [0.8, [['pepsi', 's', 6], ['sevenup', 's', 6]]],
+      [0.5, [['teaplus', 'm', 5], ['sting', 'm', 6]]],
+      [0.12, [['pepsi', 'l', 3], ['sevenup', 'l', 3], ['mirinda', 'l', 2]]]
+    ];
+    rowsCVS.forEach(([y, items]) => {
+      add(g, box(KW - 0.06, 0.02, 0.46, white), kx, y, kz);
+      add(g, box(KW - 0.06, 0.045, 0.01, std({ color: 0x1d4ed8 })), kx, y + 0.02, kz + 0.235);
+      fillShelf(g, items, kx - (KW - 0.08) / 2, y + 0.011, kz + 0.16, 3);
+    });
+    const ring = add(g, new T.Mesh(new T.PlaneGeometry(2.4, 1.25), new T.MeshBasicMaterial({ color: 0x10b981, transparent: true, opacity: 0.22 })), 1.85, 0.005, 0.85);
+    ring.rotation.x = -Math.PI / 2; ring.castShadow = false;
+  }
 
-      const map = {
-        pepsi:    { bg: '#004B93', fg: '#ffffff', text: 'PEPSI' },
-        sevenup:  { bg: '#16a34a', fg: '#ffffff', text: '7UP' },
-        sting_red:{ bg: '#dc2626', fg: '#fde047', text: 'STING' },
-        teaplus:  { bg: '#84cc16', fg: '#1a2e05', text: 'TEA+' },
-        aquafina: { bg: '#0284c7', fg: '#ffffff', text: 'AQUAFINA' },
-        mirinda:  { bg: '#f97316', fg: '#ffffff', text: 'MIRINDA' },
-        coca:     { bg: '#dc2626', fg: '#ffffff', text: 'Coca-Cola' },
-        fanta:    { bg: '#ea580c', fg: '#ffffff', text: 'FANTA' },
-        sprite:   { bg: '#15803d', fg: '#ffffff', text: 'Sprite' },
-        lavie:    { bg: '#0ea5e9', fg: '#ffffff', text: 'LaVie' },
-        neptune:  { bg: '#facc15', fg: '#b91c1c', text: 'Neptune' },
-        namngu:   { bg: '#7f1d1d', fg: '#fde047', text: 'NAM NGƯ' },
-        chinsu:   { bg: '#dc2626', fg: '#ffffff', text: 'CHIN-SU' },
-        sunlight: { bg: '#eab308', fg: '#15803d', text: 'Sunlight' },
-        cif:      { bg: '#16a34a', fg: '#ffffff', text: 'Cif' },
-        comfort:  { bg: '#ec4899', fg: '#ffffff', text: 'Comfort' },
-        ongtho:   { bg: '#fef3c7', fg: '#b91c1c', text: 'ÔNG THỌ' }
-      };
-      const cfg = map[sku] || map.pepsi;
-      ctx.fillStyle = cfg.bg;
-      ctx.fillRect(0, 0, 256, 128);
-      ctx.fillStyle = cfg.fg;
-      ctx.font = '900 38px Inter, Arial, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(cfg.text, 128, 64);
-
-      const tex = new THREE.CanvasTexture(c);
-      texCache['sku_' + sku] = tex;
-      return tex;
-    }
-
-    function getSachetStripTexture(brand) {
-      if (texCache['strip_' + brand]) return texCache['strip_' + brand];
-      const c = document.createElement('canvas');
-      c.width = 128;
-      c.height = 512;
-      const ctx = c.getContext('2d');
-      const styles = {
-        downy:   { bg: '#0284c7', fg: '#ffffff', label: 'Downy' },
-        comfort: { bg: '#38bdf8', fg: '#0f172a', label: 'Comfort' },
-        omo:     { bg: '#dc2626', fg: '#fde047', label: 'OMO' },
-        sunsilk: { bg: '#ec4899', fg: '#ffffff', label: 'Sunsilk' },
-        clear:   { bg: '#1d4ed8', fg: '#ffffff', label: 'CLEAR' },
-        snack:   { bg: '#f97316', fg: '#fef08a', label: 'Oishi' }
-      };
-      const st = styles[brand] || styles.downy;
-      ctx.fillStyle = st.bg;
-      ctx.fillRect(0, 0, 128, 512);
-      for (let i = 0; i < 6; i++) {
-        const y = i * 85;
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 3;
-        ctx.strokeRect(8, y + 6, 112, 74);
-        ctx.fillStyle = st.fg;
-        ctx.font = '900 22px Inter, Arial, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText(st.label, 64, y + 48);
-      }
-      const tex = new THREE.CanvasTexture(c);
-      texCache['strip_' + brand] = tex;
-      return tex;
-    }
-
-    function drawStar(ctx, cx, cy, spikes, outerRadius, innerRadius, color) {
-      let rot = (Math.PI / 2) * 3;
-      let x = cx;
-      let y = cy;
-      const step = Math.PI / spikes;
-      ctx.beginPath();
-      ctx.moveTo(cx, cy - outerRadius);
-      for (let i = 0; i < spikes; i++) {
-        x = cx + Math.cos(rot) * outerRadius;
-        y = cy + Math.sin(rot) * outerRadius;
-        ctx.lineTo(x, y);
-        rot += step;
-        x = cx + Math.cos(rot) * innerRadius;
-        y = cy + Math.sin(rot) * innerRadius;
-        ctx.lineTo(x, y);
-        rot += step;
-      }
-      ctx.lineTo(cx, cy - outerRadius);
-      ctx.closePath();
-      ctx.fillStyle = color;
-      ctx.fill();
-    }
-
-    function createTileTexture(baseColor, lineColor, cols, rows) {
-      const c = document.createElement('canvas');
-      c.width = 512;
-      c.height = 512;
-      const ctx = c.getContext('2d');
-      ctx.fillStyle = baseColor;
-      ctx.fillRect(0, 0, 512, 512);
-      ctx.strokeStyle = lineColor;
-      ctx.lineWidth = 3;
-      for (let x = 0; x <= 512; x += 512 / cols) {
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, 512);
-        ctx.stroke();
-      }
-      for (let y = 0; y <= 512; y += 512 / rows) {
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(512, y);
-        ctx.stroke();
-      }
-      const tex = new THREE.CanvasTexture(c);
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.wrapT = THREE.RepeatWrapping;
-      return tex;
-    }
-
-    function createCoolerHeaderTexture() {
-      if (texCache.coolerHeader) return texCache.coolerHeader;
-      const c = document.createElement('canvas');
-      c.width = 512;
-      c.height = 128;
-      const ctx = c.getContext('2d');
-      const g = ctx.createLinearGradient(0, 0, 512, 0);
-      g.addColorStop(0, '#004B93');
-      g.addColorStop(1, '#0284c7');
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, 512, 128);
-      ctx.fillStyle = '#ffffff';
-      ctx.font = '900 44px Inter, Arial, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('PEPSI • STING • TEA+', 256, 56);
-      ctx.fillStyle = '#fde047';
-      ctx.font = '800 20px Inter, Arial, sans-serif';
-      ctx.fillText('VSC COOLER • PURITY & FULL CHARGE', 256, 98);
-      const tex = new THREE.CanvasTexture(c);
-      tex.anisotropy = 4;
-      texCache.coolerHeader = tex;
-      return tex;
-    }
-
-    function createCvsHeaderTexture() {
-      if (texCache.cvsHeader) return texCache.cvsHeader;
-      const c = document.createElement('canvas');
-      c.width = 512;
-      c.height = 128;
-      const ctx = c.getContext('2d');
-      ctx.fillStyle = '#0b2559';
-      ctx.fillRect(0, 0, 512, 128);
-      ctx.fillStyle = '#38bdf8';
-      ctx.fillRect(0, 110, 512, 18);
-      ctx.fillStyle = '#ffffff';
-      ctx.font = '900 42px Inter, Arial, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('ĐẦU KỆ CVS • HERO SKU', 256, 62);
-      const tex = new THREE.CanvasTexture(c);
-      tex.anisotropy = 4;
-      texCache.cvsHeader = tex;
-      return tex;
-    }
-
-    function getCoolerHeaderTexture() {
-      return createCoolerHeaderTexture();
-    }
-
-    function getCvsHeaderTexture() {
-      return createCvsHeaderTexture();
-    }
-    let scene, camera, renderer, controls;
-    let hotzoneAfterGroup, hotzoneBeforeGroup;
-    let isPfsInstalled = false;
-    let selectedAnswer = null;
-
-    // Camera transition state
-    let camTargetPos = new THREE.Vector3(-4.8, 2.5, 8.2);
-    let camTargetLook = new THREE.Vector3(0.3, 1.55, 0.4);
-    let isTransitioningCam = false;
-
-    const CAMERA_PRESETS = {
-      corner:  { pos: new THREE.Vector3(-4.8, 2.5, 8.2), look: new THREE.Vector3(0.3, 1.55, 0.4) },
-      cartons: { pos: new THREE.Vector3(0.1, 1.75, 3.6), look: new THREE.Vector3(0.0, 1.35, -0.3) },
-      noodles: { pos: new THREE.Vector3(-3.4, 1.65, 4.3), look: new THREE.Vector3(-2.1, 1.1, 1.1) },
-      hotzone: { pos: new THREE.Vector3(2.4, 1.75, 4.4), look: new THREE.Vector3(1.3, 1.2, 1.35) }
+  function buildProps() {
+    // xe máy đỗ 2 bên
+    const bike = (x, z, ry, color) => {
+      const b = new T.Group(), tire = std({ color: 0x111827, roughness: 0.8 }), body = std({ color, metalness: 0.4, roughness: 0.3 });
+      [-0.55, 0.55].forEach(dx => { const w = new T.Mesh(new T.TorusGeometry(0.22, 0.06, 8, 18), tire); w.position.set(dx, 0.28, 0); b.add(w); });
+      const f = new T.Mesh(new T.BoxGeometry(1.1, 0.24, 0.24), body); f.position.y = 0.52; b.add(f);
+      const s = new T.Mesh(new T.BoxGeometry(0.6, 0.1, 0.26), tire); s.position.set(-0.12, 0.7, 0); b.add(s);
+      b.position.set(x, 0, z); b.rotation.y = ry; b.traverse(o => { o.castShadow = !LITE; }); root.add(b);
     };
+    bike(-5.3, 2.6, 0.5, 0xdc2626); bike(5.9, 2.5, -0.4, 0x334155);
+  }
 
-    let mountedEl = null;
-    function init3DScene(container, opts) {
-      opts = opts || {};
-      const lite = !!opts.lite;
-      mountedEl = container;
-      scene = new THREE.Scene();
-      scene.background = new THREE.Color(0xdbeafe);
-      scene.fog = new THREE.FogExp2(0xdbeafe, 0.022);
-      const w = container.clientWidth || window.innerWidth, h = container.clientHeight || window.innerHeight;
-      camera = new THREE.PerspectiveCamera(45, w / h, 0.1, 100);
-      camera.position.copy(camTargetPos);
-      renderer = new THREE.WebGLRenderer({ antialias: !lite, powerPreference: lite ? 'low-power' : 'high-performance' });
-      renderer.setSize(w, h);
-      renderer.setPixelRatio(lite ? 1 : Math.min(window.devicePixelRatio, 2));
-      renderer.shadowMap.enabled = !lite;
-      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-      renderer.outputEncoding = THREE.sRGBEncoding;
-      container.appendChild(renderer.domElement);
-      controls = new THREE.OrbitControls(camera, renderer.domElement);
-      controls.target.copy(camTargetLook);
-      controls.enableDamping = true;
-      controls.dampingFactor = 0.06;
-      controls.maxPolarAngle = Math.PI * 0.49;
-      controls.minDistance = 2.0;
-      controls.maxDistance = 18.0;
-      controls.addEventListener('start', () => { isTransitioningCam = false; });
-      setupLights();
-      buildEnvironment();
-      buildShopArchitecture();
-      buildCartonTower();
-      buildHangingSachets();
-      buildNoodleAndGroceryRacks();
-      buildBeforeHotzoneItems();
-      buildPfsHotzoneEquipment();
-      buildMotorbikesAndProps();
-      if ('ResizeObserver' in window) new ResizeObserver(onResize).observe(container);
-      window.addEventListener('resize', onResize);
-      animate();
+  function setupLights() {
+    scene.add(new T.HemisphereLight(0xffffff, 0xb6a990, 0.75));
+    const sun = new T.DirectionalLight(0xfff4e0, 0.9);
+    sun.position.set(-6, 12, 10); sun.castShadow = !LITE;
+    sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004;
+    Object.assign(sun.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8, near: 1, far: 40 });
+    scene.add(sun);
+    [[-1.5, -1.2], [0.5, -1.2], [2.0, -1.0], [0.5, -2.4]].forEach(([x, z]) => { const p = new T.PointLight(0xfff1d6, 0.5, 5.5, 2); p.position.set(x, 2.55, z); scene.add(p); });
+  }
+
+  // ======================================================================
+  // 6. KHỞI TẠO + CAMERA
+  // ======================================================================
+  function init(container, opts) {
+    LITE = !!(opts && opts.lite);
+    mountedEl = container;
+    scene = new T.Scene();
+    scene.background = new T.Color(0xdde9f7);
+    scene.fog = new T.Fog(0xdde9f7, 18, 45);
+    const w = container.clientWidth || innerWidth, h = container.clientHeight || innerHeight;
+    camera = new T.PerspectiveCamera(42, w / h, 0.05, 120);
+    renderer = new T.WebGLRenderer({ antialias: !LITE, powerPreference: LITE ? 'low-power' : 'high-performance' });
+    renderer.setSize(w, h);
+    renderer.setPixelRatio(LITE ? Math.min(devicePixelRatio, 1.25) : Math.min(devicePixelRatio, 2));
+    renderer.outputEncoding = T.sRGBEncoding;
+    renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+    renderer.shadowMap.enabled = !LITE; renderer.shadowMap.type = T.PCFSoftShadowMap;
+    container.appendChild(renderer.domElement);
+    controls = new T.OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true; controls.dampingFactor = 0.07;
+    controls.maxPolarAngle = Math.PI * 0.49; controls.minDistance = 1.2; controls.maxDistance = 16;
+    controls.addEventListener('start', () => { transitioning = false; });
+
+    root = new T.Group(); beforeG = new T.Group(); afterG = new T.Group(); afterG.visible = false;
+    scene.add(root, beforeG, afterG);
+    setupLights();
+    buildWorld(); buildBackShelves(); buildSachets(); buildCartonTower(); buildLeftRacks();
+    buildHotzoneBefore(); buildRightRack(); buildHotzoneAfter(); buildProps();
+    flush();
+
+    if ('ResizeObserver' in window) new ResizeObserver(onResize).observe(container);
+    addEventListener('resize', onResize);
+    animate();
+  }
+  function onResize() {
+    if (!mountedEl || !renderer) return;
+    const w = mountedEl.clientWidth, h = mountedEl.clientHeight; if (!w || !h) return;
+    camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.setSize(w, h);
+  }
+  function animate() {
+    requestAnimationFrame(animate);
+    if (!mountedEl || !mountedEl.isConnected || mountedEl.offsetWidth === 0) return; // khung bị ẩn → không render
+    if (transitioning) {
+      camera.position.lerp(camTargetPos, 0.08); controls.target.lerp(camTargetLook, 0.08);
+      if (camera.position.distanceTo(camTargetPos) < 0.02 && controls.target.distanceTo(camTargetLook) < 0.02) transitioning = false;
     }
-    function setupLights() {
-      const hemi = new THREE.HemisphereLight(0xffffff, 0x94a3b8, 0.85);
-      hemi.position.set(0, 15, 0);
-      scene.add(hemi);
-
-      const sun = new THREE.DirectionalLight(0xfffbeb, 0.95);
-      sun.position.set(-8, 14, 10);
-      sun.castShadow = true;
-      sun.shadow.mapSize.width = 2048;
-      sun.shadow.mapSize.height = 2048;
-      sun.shadow.camera.near = 1;
-      sun.shadow.camera.far = 35;
-      const d = 10;
-      sun.shadow.camera.left = -d;
-      sun.shadow.camera.right = d;
-      sun.shadow.camera.top = d;
-      sun.shadow.camera.bottom = -d;
-      sun.shadow.bias = -0.0005;
-      scene.add(sun);
-
-      // Warm interior shop light
-      const shopLight = new THREE.PointLight(0xfef3c7, 0.9, 9);
-      shopLight.position.set(0.3, 2.7, -0.4);
-      scene.add(shopLight);
-    }
-
-    function buildEnvironment() {
-      // Asphalt road
-      const roadMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.9 });
-      const road = new THREE.Mesh(new THREE.PlaneGeometry(45, 45), roadMat);
-      road.rotation.x = -Math.PI / 2;
-      road.receiveShadow = true;
-      scene.add(road);
-
-      // Dashed road markings
-      const lineMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
-      for (let x = -16; x <= 16; x += 2.6) {
-        const dash = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 0.12), lineMat);
-        dash.rotation.x = -Math.PI / 2;
-        dash.position.set(x, 0.005, 5.6);
-        scene.add(dash);
-      }
-
-      // Corner Sidewalk Pavement
-      const tileTex = createTileTexture('#cbd5e1', '#94a3b8', 12, 12);
-      tileTex.repeat.set(6, 6);
-      const sidewalkMat = new THREE.MeshStandardMaterial({ map: tileTex, roughness: 0.8 });
-      const sidewalk = new THREE.Mesh(new THREE.BoxGeometry(13.5, 0.14, 9.5), sidewalkMat);
-      sidewalk.position.set(-0.5, 0.07, -0.5);
-      sidewalk.receiveShadow = true;
-      scene.add(sidewalk);
-
-      // Curb edges
-      const curbMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.85 });
-      const frontCurb = new THREE.Mesh(new THREE.BoxGeometry(13.6, 0.15, 0.18), curbMat);
-      frontCurb.position.set(-0.5, 0.075, 4.25);
-      scene.add(frontCurb);
-    }
-
-    function buildShopArchitecture() {
-      const building = new THREE.Group();
-
-      // Main corner building body
-      const wallMat = new THREE.MeshStandardMaterial({ color: 0xf1ebe0, roughness: 0.85 });
-      const darkFrameMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 });
-      const awningMat = new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.65, side: THREE.DoubleSide });
-
-      // Interior shop shell & tiled floor
-      const floorMat = new THREE.MeshStandardMaterial({
-        map: createTileTexture('#e2e8f0', '#94a3b8', 8, 8),
-        roughness: 0.5
-      });
-      const shopFloor = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.06, 3.8), floorMat);
-      shopFloor.position.set(0.3, 0.17, -1.1);
-      shopFloor.receiveShadow = true;
-      building.add(shopFloor);
-
-      // Back & side interior walls
-      const backWall = new THREE.Mesh(new THREE.BoxGeometry(5.8, 3.8, 0.2), wallMat);
-      backWall.position.set(0.3, 2.04, -2.9);
-      backWall.receiveShadow = true;
-      building.add(backWall);
-
-      const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.25, 3.8, 4.0), wallMat);
-      rightWall.position.set(3.2, 2.04, -1.0);
-      rightWall.receiveShadow = true;
-      building.add(rightWall);
-
-      // Left corner wing structure
-      const leftWing = new THREE.Mesh(new THREE.BoxGeometry(2.4, 3.8, 4.1), wallMat);
-      leftWing.position.set(-3.6, 2.04, -1.15);
-      leftWing.castShadow = true;
-      leftWing.receiveShadow = true;
-      building.add(leftWing);
-
-      // Left corner glass door & windows
-      const glassMat = new THREE.MeshStandardMaterial({
-        color: 0xbae6fd,
-        transparent: true,
-        opacity: 0.45,
-        roughness: 0.1,
-        metalness: 0.3
-      });
-      const sideDoorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.25, 1.15), darkFrameMat);
-      sideDoorFrame.position.set(-2.38, 1.28, -0.15);
-      const sideDoorGlass = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.1, 1.0), glassMat);
-      sideDoorGlass.position.set(-2.38, 1.28, -0.15);
-      building.add(sideDoorFrame, sideDoorGlass);
-
-      // Upper facade & Main Signboard: TẠP HÓA THU HÀ
-      const upperHeader = new THREE.Mesh(new THREE.BoxGeometry(8.2, 1.1, 0.3), wallMat);
-      upperHeader.position.set(-0.75, 3.35, 0.72);
-      upperHeader.castShadow = true;
-      building.add(upperHeader);
-
-      const signMat = new THREE.MeshStandardMaterial({ map: getSignboardTexture(), roughness: 0.35 });
-      const signBoard = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.85, 0.08), signMat);
-      signBoard.position.set(0.35, 3.02, 0.88);
-      signBoard.castShadow = true;
-      building.add(signBoard);
-
-      // Dark side fascia panels next to signboard
-      const leftFascia = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.85, 0.08), darkFrameMat);
-      leftFascia.position.set(-2.48, 3.02, 0.88);
-      const rightFascia = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.85, 0.08), darkFrameMat);
-      rightFascia.position.set(2.95, 3.02, 0.88);
-      building.add(leftFascia, rightFascia);
-
-      // Navy Blue Retractable Front Awning
-      const frontAwning = new THREE.Mesh(new THREE.BoxGeometry(6.3, 0.05, 1.25), awningMat);
-      frontAwning.position.set(0.25, 3.45, 1.42);
-      frontAwning.rotation.x = 0.22;
-      frontAwning.castShadow = true;
-      building.add(frontAwning);
-
-      // Left Side Navy Awning
-      const leftAwning = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.05, 3.9), awningMat);
-      leftAwning.position.set(-5.25, 3.15, -1.1);
-      leftAwning.rotation.z = -0.22;
-      leftAwning.castShadow = true;
-      building.add(leftAwning);
-
-      // Checkout counter with POS screen & QR payment stand inside right
-      const counter = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.92, 0.62), new THREE.MeshStandardMaterial({ color: 0xcbd5e1 }));
-      counter.position.set(1.85, 0.61, -0.55);
-      building.add(counter);
-
-      // POS monitor & QR stand on counter
-      const posScreen = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.26, 0.04), new THREE.MeshStandardMaterial({ color: 0x0f172a }));
-      posScreen.position.set(2.05, 1.22, -0.45);
-      posScreen.rotation.y = -0.3;
-      const qrStand = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.18, 0.02), new THREE.MeshStandardMaterial({ color: 0xef4444 }));
-      qrStand.position.set(1.65, 1.16, -0.42);
-      building.add(posScreen, qrStand);
-
-      scene.add(building);
-    }
-
-    // ============================================================================
-    // 3. PRODUCT DISPLAYS: VINAMILK, TH, COCA, PEPSI, MILO, CHOCOPIE, COSY
-    // ============================================================================
-    function createCartonBox(brand, w = 0.44, h = 0.25, d = 0.34) {
-      const tex = getCartonTexture(brand);
-      const faceMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.45 });
-      const sideMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55 });
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), [sideMat, sideMat, sideMat, sideMat, faceMat, faceMat]);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      return mesh;
-    }
-
-    function buildCartonTower() {
-      const tower = new THREE.Group();
-      // Exact carton stacks matching image_99636d.png
-      const columns = [
-        { x: -0.78, brands: ['coca', 'coca', 'coca', 'th_milk', 'vinamilk'] },
-        { x: -0.31, brands: ['pepsi', 'pepsi', 'pepsi', 'pepsi', 'pepsi'] },
-        { x: 0.16,  brands: ['sevenup', 'sprite', 'pepsi', 'pepsi', 'sevenup', 'milo'] },
-        { x: 0.63,  brands: ['fanta', 'fanta', 'fanta', 'fanta', 'fanta'] },
-        { x: 1.10,  brands: ['cosy', 'cosy', 'cosy', 'chocopie', 'chocopie'] }
-      ];
-
-      columns.forEach(col => {
-        col.brands.forEach((b, idx) => {
-          const box = createCartonBox(b, 0.45, 0.25, 0.34);
-          box.position.set(col.x, 0.16 + 0.125 + idx * 0.252, -0.35);
-          tower.add(box);
-        });
-      });
-
-      // Floor 1.5L PET bottle rows in front of carton tower (Coca-Cola, Pepsi, Sprite, Fanta)
-      const petSkus = ['coca', 'coca', 'pepsi', 'pepsi', 'sprite', 'sprite', 'fanta', 'coca', 'pepsi', 'sprite'];
-      petSkus.forEach((sku, i) => {
-        const bottle = createPetBottle(sku, 0.052, 0.34);
-        bottle.position.set(-1.35 + i * 0.145, 0.16, 0.02);
-        tower.add(bottle);
-      });
-
-      // Back steel supermarket shelves behind carton tower
-      const backShelf = new THREE.Group();
-      const frameMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.6, roughness: 0.3 });
-      for (let sy = 0.35; sy <= 1.75; sy += 0.35) {
-        const board = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.03, 0.4), frameMat);
-        board.position.set(0.3, sy, -0.95);
-        backShelf.add(board);
-
-        for (let ix = 0; ix < 16; ix++) {
-          const skuList = ['pepsi', 'sevenup', 'sting_red', 'teaplus', 'coca', 'fanta', 'sprite', 'neptune'];
-          const item = createPetBottle(skuList[(ix + Math.round(sy * 10)) % skuList.length], 0.042, 0.22);
-          item.position.set(-1.65 + ix * 0.25, sy + 0.015, -0.9);
-          backShelf.add(item);
-        }
-      }
-      tower.add(backShelf);
-      scene.add(tower);
-    }
-
-    function createPetBottle(sku, radius, height) {
-      const g = new THREE.Group();
-      const colors = {
-        pepsi: 0x0f172a,
-        sevenup: 0x16a34a,
-        sting_red: 0xdc2626,
-        teaplus: 0xd97706,
-        aquafina: 0xbae6fd,
-        mirinda: 0xf97316,
-        coca: 0x1e1b18,
-        fanta: 0xf97316,
-        sprite: 0x16a34a,
-        lavie: 0xe0f2fe,
-        neptune: 0xfde047,
-        namngu: 0x7f1d1d,
-        chinsu: 0xdc2626,
-        sunlight: 0xfacc15,
-        cif: 0x22c55e,
-        comfort: 0xf472b6,
-        ongtho: 0xfef3c7
-      };
-      const bodyMat = new THREE.MeshStandardMaterial({
-        color: colors[sku] || 0x1d4ed8,
-        roughness: 0.22,
-        metalness: 0.1
-      });
-      const body = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, height * 0.78, 12), bodyMat);
-      body.position.y = height * 0.39;
-      body.castShadow = true;
-
-      const labelMat = new THREE.MeshStandardMaterial({ map: getBottleLabelTexture(sku), roughness: 0.35 });
-      const label = new THREE.Mesh(new THREE.CylinderGeometry(radius * 1.02, radius * 1.02, height * 0.42, 12), labelMat);
-      label.position.y = height * 0.42;
-
-      const cap = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.42, radius * 0.45, height * 0.14, 10), new THREE.MeshStandardMaterial({ color: 0xffffff }));
-      cap.position.y = height * 0.85;
-
-      g.add(body, label, cap);
-      return g;
-    }
-
-    // ============================================================================
-    // 4. HANGING SACHET STRIPS (DOWNY, COMFORT, OMO, SUNSILK, CLEAR, OISHI)
-    // ============================================================================
-    function buildHangingSachets() {
-      const hangers = new THREE.Group();
-      const brands = ['downy', 'comfort', 'omo', 'sunsilk', 'clear', 'snack'];
-
-      // Overhead curtain of hanging sachet strips across entrance (3 tiers matching image_9a4790.png)
-      for (let col = 0; col < 24; col++) {
-        const x = -1.85 + col * 0.195;
-        const mat = new THREE.MeshStandardMaterial({ map: getSachetStripTexture(brands[col % brands.length]), roughness: 0.4 });
-        const strip = new THREE.Mesh(new THREE.BoxGeometry(0.175, 0.88, 0.025), mat);
-        strip.position.set(x, 1.98, 0.64);
-        strip.castShadow = true;
-        hangers.add(strip);
-      }
-
-      // Secondary hanging strips on left side pillar
-      for (let col = 0; col < 5; col++) {
-        const mat = new THREE.MeshStandardMaterial({ map: getSachetStripTexture(col % 2 === 0 ? 'snack' : 'omo'), roughness: 0.4 });
-        const strip = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.78, 0.025), mat);
-        strip.position.set(-2.22 + col * 0.19, 1.82, 0.85);
-        strip.castShadow = true;
-        hangers.add(strip);
-      }
-
-      scene.add(hangers);
-    }
-
-    // ============================================================================
-    // 5. NOODLE & COOKING OIL STAINLESS RACKS + LAVIE, HAO HAO & OMACHI CARTONS
-    // ============================================================================
-    function buildNoodleAndGroceryRacks() {
-      const group = new THREE.Group();
-      const steelMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.75, roughness: 0.25 });
-
-      // Two tiered stainless steel racks on left sidewalk matching image_99636d.png
-      const racks = [
-        { x: -3.15, z: 1.45, w: 1.35, h: 0.88, d: 0.62, shelves: 2 },
-        { x: -1.85, z: 1.15, w: 1.35, h: 1.22, d: 0.62, shelves: 3 }
-      ];
-
-      racks.forEach((r, rIdx) => {
-        [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([dx, dz]) => {
-          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, r.h, 8), steelMat);
-          post.position.set(r.x + dx * (r.w / 2 - 0.02), 0.15 + r.h / 2, r.z + dz * (r.d / 2 - 0.02));
-          group.add(post);
-        });
-
-        for (let s = 0; s < r.shelves; s++) {
-          const sy = 0.25 + s * (r.h / r.shelves);
-          const tray = new THREE.Mesh(new THREE.BoxGeometry(r.w, 0.025, r.d), steelMat);
-          tray.position.set(r.x, sy, r.z);
-          tray.castShadow = true;
-          tray.receiveShadow = true;
-          group.add(tray);
-
-          const cols = 7;
-          for (let c = 0; c < cols; c++) {
-            const px = r.x - r.w / 2 + 0.12 + c * ((r.w - 0.24) / (cols - 1));
-            if (rIdx === 1 && s === 2) {
-              // Top shelf: Neptune Cooking Oil (left) & Nam Ngu / Chin-su sauces (right)
-              const sku = c < 3 ? 'neptune' : (c < 5 ? 'namngu' : 'chinsu');
-              const b = createPetBottle(sku, c < 3 ? 0.062 : 0.042, c < 3 ? 0.30 : 0.24);
-              b.position.set(px, sy + 0.012, r.z + 0.08);
-              group.add(b);
-            } else if (rIdx === 1 && s === 0) {
-              // Bottom shelf: Coca-Cola, Fanta, Sprite, LaVie bottles
-              const skus = ['coca', 'coca', 'fanta', 'fanta', 'sprite', 'lavie', 'lavie'];
-              const b = createPetBottle(skus[c % skus.length], 0.046, 0.25);
-              b.position.set(px, sy + 0.012, r.z + 0.12);
-              group.add(b);
-            } else {
-              // Noodle packs & cup noodles (Hao Hao, 3 Mien, Omachi)
-              const variants = ['haohao_pink', 'bamien', 'omachi', 'haohao_pink'];
-              const packMat = new THREE.MeshStandardMaterial({ map: getNoodleTexture(variants[(c + s) % variants.length]), roughness: 0.4 });
-              const pack = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 0.22), packMat);
-              pack.position.set(px, sy + 0.09, r.z + 0.08);
-              pack.castShadow = true;
-              group.add(pack);
-            }
-          }
-        }
-      });
-
-      // Shrink-wrapped LaVie water bottle bundles on far left
-      for (let wy = 0; wy < 2; wy++) {
-        const laviePack = new THREE.Mesh(
-          new THREE.BoxGeometry(0.46, 0.32, 0.36),
-          new THREE.MeshStandardMaterial({ map: getBottleLabelTexture('lavie'), transparent: true, opacity: 0.88, roughness: 0.2 })
-        );
-        laviePack.position.set(-4.08, 0.31 + wy * 0.32, 1.55);
-        laviePack.castShadow = true;
-        group.add(laviePack);
-      }
-
-      // Stacked Hao Hao & Omachi noodle cartons next to stainless rack
-      const omachiBox = createCartonBox('omachi', 0.44, 0.26, 0.34);
-      omachiBox.position.set(-0.92, 0.28, 1.25);
-      const haohaoBox = createCartonBox('haohao', 0.44, 0.26, 0.34);
-      haohaoBox.position.set(-0.92, 0.54, 1.25);
-      group.add(omachiBox, haohaoBox);
-
-      scene.add(group);
-    }
-
-    // ============================================================================
-    // 6. HOT-ZONE BEFORE (POCA TABLE, RED LAY'S/SUNLIGHT RACK, RICE & ONG THO)
-    // ============================================================================
-    function createBaggedBread(w = 0.24, h = 0.26, d = 0.22, bunRows = 3) {
-      const g = new THREE.Group();
-      const breadMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.78 });
-      const crustTopMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.72 });
-
-      // Golden baked bread buns stacked inside
-      for (let r = 0; r < bunRows; r++) {
-        const bun = new THREE.Mesh(new THREE.SphereGeometry(w * 0.38, 12, 10), r % 2 === 0 ? breadMat : crustTopMat);
-        bun.scale.set(1.05, 0.52, 0.95);
-        bun.position.set(0, 0.04 + r * (h * 0.24), 0);
-        bun.castShadow = true;
-        g.add(bun);
-      }
-
-      // Clear crinkled poly bag wrapper + tied bunny-ear top knot
-      const bagMat = new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0.34,
-        roughness: 0.15,
-        metalness: 0.05
-      });
-      const bagBody = new THREE.Mesh(new THREE.BoxGeometry(w, h * 0.82, d), bagMat);
-      bagBody.position.y = h * 0.41;
-      g.add(bagBody);
-
-      const bagKnot = new THREE.Mesh(new THREE.ConeGeometry(w * 0.22, h * 0.24, 8), bagMat);
-      bagKnot.position.y = h * 0.92;
-      g.add(bagKnot);
-
-      return g;
-    }
-
-    function createSnackBag(variant, w = 0.17, h = 0.25, d = 0.09) {
-      const g = new THREE.Group();
-      const mat = new THREE.MeshStandardMaterial({
-        map: getNoodleTexture(variant),
-        roughness: 0.28,
-        metalness: 0.12
-      });
-      // Puffed pillow-bag silhouette using scaled cylinder so it looks like a real chip pouch, not a rigid box
-      const geo = new THREE.CylinderGeometry(w * 0.5, w * 0.5, h, 14, 1);
-      geo.scale(1.0, 1.0, d / w);
-      const pouch = new THREE.Mesh(geo, mat);
-      pouch.position.y = h * 0.5;
-      pouch.castShadow = true;
-      g.add(pouch);
-      return g;
-    }
-
-    function createDetergentJug(brand, w = 0.16, h = 0.30, d = 0.12) {
-      const g = new THREE.Group();
-      const bodyColors = {
-        sunlight: 0x84cc16,
-        cif: 0xf8fafc,
-        comfort_pink: 0xf472b6,
-        comfort_blue: 0x1d4ed8
-      };
-      const capColors = {
-        sunlight: 0xfacc15,
-        cif: 0x16a34a,
-        comfort_pink: 0xdb2777,
-        comfort_blue: 0x1e3a8a
-      };
-      const bodyMat = new THREE.MeshStandardMaterial({
-        color: bodyColors[brand] || 0x84cc16,
-        roughness: 0.32
-      });
-      const labelMat = new THREE.MeshStandardMaterial({
-        map: getHouseholdLabelTexture(brand),
-        roughness: 0.3
-      });
-
-      // Main flattened jug body
-      const mainBody = new THREE.Mesh(new THREE.BoxGeometry(w * 0.78, h * 0.78, d), bodyMat);
-      mainBody.position.set(-w * 0.08, h * 0.39, 0);
-      mainBody.castShadow = true;
-      g.add(mainBody);
-
-      // Front product brand sticker
-      const sticker = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.72, h * 0.62), labelMat);
-      sticker.position.set(-w * 0.08, h * 0.40, d * 0.505);
-      g.add(sticker);
-
-      // Side molded carry handle (distinct detergent/softener jug shape!)
-      const handleBar = new THREE.Mesh(new THREE.BoxGeometry(w * 0.18, h * 0.46, d * 0.55), bodyMat);
-      handleBar.position.set(w * 0.36, h * 0.46, 0);
-      const handleTop = new THREE.Mesh(new THREE.BoxGeometry(w * 0.28, h * 0.1, d * 0.55), bodyMat);
-      handleTop.position.set(w * 0.28, h * 0.68, 0);
-      const handleBot = new THREE.Mesh(new THREE.BoxGeometry(w * 0.28, h * 0.1, d * 0.55), bodyMat);
-      handleBot.position.set(w * 0.28, h * 0.24, 0);
-      g.add(handleBar, handleTop, handleBot);
-
-      // Screw cap on top
-      const cap = new THREE.Mesh(
-        new THREE.CylinderGeometry(w * 0.16, w * 0.18, h * 0.14, 12),
-        new THREE.MeshStandardMaterial({ color: capColors[brand] || 0xfacc15, roughness: 0.4 })
-      );
-      cap.position.set(-w * 0.1, h * 0.85, 0);
-      g.add(cap);
-
-      return g;
-    }
-
-    function createRefillPouch(brand, w = 0.15, h = 0.23, d = 0.08) {
-      const g = new THREE.Group();
-      const mat = new THREE.MeshStandardMaterial({
-        map: getHouseholdLabelTexture(brand),
-        roughness: 0.3
-      });
-      const pouch = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-      pouch.position.y = h * 0.5;
-      pouch.castShadow = true;
-      // Angled corner nozzle spout
-      const spout = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.014, 0.016, 0.04, 8),
-        new THREE.MeshStandardMaterial({ color: 0xffffff })
-      );
-      spout.position.set(w * 0.32, h + 0.015, 0);
-      spout.rotation.z = -0.45;
-      g.add(pouch, spout);
-      return g;
-    }
-
-    function createCondimentBottle(brand) {
-      const g = new THREE.Group();
-      const isChili = brand === 'chinsu';
-      const liquidMat = new THREE.MeshStandardMaterial({
-        color: isChili ? 0xb91c1c : 0x271308, // Rich chili red or dark soy/fish sauce brown
-        roughness: 0.2
-      });
-      // Lower cylindrical body
-      const lower = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.038, 0.14, 12), liquidMat);
-      lower.position.y = 0.07;
-      lower.castShadow = true;
-      // Long tapered slender neck (characteristic of fish sauce / soy sauce / chili sauce bottles)
-      const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.035, 0.10, 12), liquidMat);
-      neck.position.y = 0.19;
-      // Bright yellow or red flip cap
-      const cap = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.018, 0.018, 0.028, 10),
-        new THREE.MeshStandardMaterial({ color: isChili ? 0xfacc15 : 0xdc2626 })
-      );
-      cap.position.y = 0.252;
-      // Label wrap
-      const label = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.0385, 0.0385, 0.085, 12),
-        new THREE.MeshStandardMaterial({ map: getCondimentLabelTexture(brand), roughness: 0.35 })
-      );
-      label.position.y = 0.075;
-      g.add(lower, neck, cap, label);
-      return g;
-    }
-
-    function createMeshBasket(w, h, d, hexColor) {
-      const mat = new THREE.MeshStandardMaterial({
-        map: getMeshBasketTexture(hexColor),
-        roughness: 0.45
-      });
-      const basket = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-      basket.castShadow = true;
-      basket.receiveShadow = true;
-      return basket;
-    }
-
-    function buildBeforeHotzoneItems() {
-      hotzoneBeforeGroup = new THREE.Group();
-      const steelMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.72, roughness: 0.28 });
-
-      // 1. Stainless Steel Display Table in Front-Right Hot-zone (matching image_99d40b.png)
-      const tableTop = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.04, 0.88), steelMat);
-      tableTop.position.set(0.95, 0.72, 1.42);
-      tableTop.castShadow = true;
-      hotzoneBeforeGroup.add(tableTop);
-
-      [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([dx, dz]) => {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.58, 0.04), steelMat);
-        leg.position.set(0.95 + dx * 0.98, 0.43, 1.42 + dz * 0.38);
-        hotzoneBeforeGroup.add(leg);
-      });
-
-      // Left end of table: 2 Stacks of Clear Bagged Hamburger/Sweet Bread Buns (no basket)
-      for (let s = 0; s < 2; s++) {
-        const breadStack = createBaggedBread(0.25, 0.30, 0.25, 4);
-        breadStack.position.set(0.06 + s * 0.27, 0.74, 1.54);
-        hotzoneBeforeGroup.add(breadStack);
-      }
-
-      // 5 Mesh Baskets across the table top:
-      // Basket 1 (Red): Puffed Poca potato chip bags
-      // Basket 2 (Cream): Puffed Poca bags & bread
-      // Basket 3 (Light Yellow), Basket 4 (Blue), Basket 5 (Red): Bagged Golden Bread Loaves
-      const tableBaskets = [
-        { x: 0.62, color: '#dc2626', content: 'poca' },
-        { x: 1.00, color: '#fef3c7', content: 'poca_bread' },
-        { x: 1.36, color: '#fef08a', content: 'bread' },
-        { x: 1.66, color: '#2563eb', content: 'bread' },
-        { x: 1.94, color: '#ef4444', content: 'bread' }
-      ];
-
-      tableBaskets.forEach(tb => {
-        const bMesh = createMeshBasket(0.32, 0.16, 0.38, tb.color);
-        bMesh.position.set(tb.x, 0.82, 1.46);
-        hotzoneBeforeGroup.add(bMesh);
-
-        if (tb.content === 'poca') {
-          for (let p = 0; p < 2; p++) {
-            const bag = createSnackBag('poca', 0.16, 0.24, 0.09);
-            bag.position.set(tb.x - 0.06 + p * 0.12, 0.86, 1.48 - p * 0.06);
-            bag.rotation.x = -0.18;
-            hotzoneBeforeGroup.add(bag);
-          }
-        } else if (tb.content === 'poca_bread') {
-          const bag = createSnackBag('poca', 0.16, 0.24, 0.09);
-          bag.position.set(tb.x - 0.05, 0.86, 1.48);
-          bag.rotation.x = -0.15;
-          const br = createBaggedBread(0.20, 0.24, 0.20, 3);
-          br.position.set(tb.x + 0.05, 0.86, 1.42);
-          hotzoneBeforeGroup.add(bag, br);
-        } else {
-          const br = createBaggedBread(0.24, 0.28, 0.24, 3);
-          br.position.set(tb.x, 0.86, 1.45);
-          hotzoneBeforeGroup.add(br);
-        }
-      });
-
-      // Under-table black crate + cream basket with pastries & low stool with red/green baskets
-      const blackCrate = createMeshBasket(0.54, 0.26, 0.42, '#1e293b');
-      blackCrate.position.set(0.34, 0.27, 1.56);
-      const creamSubBasket = createMeshBasket(0.50, 0.13, 0.38, '#fef3c7');
-      creamSubBasket.position.set(0.34, 0.46, 1.56);
-      const subBread = createBaggedBread(0.34, 0.18, 0.24, 2);
-      subBread.position.set(0.34, 0.49, 1.56);
-      hotzoneBeforeGroup.add(blackCrate, creamSubBasket, subBread);
-
-      const redFloorBasket = createMeshBasket(0.30, 0.15, 0.30, '#dc2626');
-      redFloorBasket.position.set(0.76, 0.44, 1.52);
-      const greenSubBasket = createMeshBasket(0.28, 0.15, 0.28, '#16a34a');
-      greenSubBasket.position.set(1.04, 0.44, 1.52);
-      hotzoneBeforeGroup.add(redFloorBasket, greenSubBasket);
-
-      // Tall Pink & Green Floor Baskets filled with Bagged Bread Loaves
-      const pinkFloorBasket = createMeshBasket(0.36, 0.36, 0.36, '#f472b6');
-      pinkFloorBasket.position.set(1.36, 0.32, 1.68);
-      const pinkBread = createBaggedBread(0.28, 0.32, 0.28, 3);
-      pinkBread.position.set(1.36, 0.38, 1.68);
-
-      const greenFloorBasket = createMeshBasket(0.38, 0.34, 0.38, '#4ade80');
-      greenFloorBasket.position.set(1.78, 0.31, 1.68);
-      const greenBread = createBaggedBread(0.30, 0.32, 0.30, 3);
-      greenBread.position.set(1.78, 0.38, 1.68);
-      hotzoneBeforeGroup.add(pinkFloorBasket, pinkBread, greenFloorBasket, greenBread);
-
-      // 2. Right Red Wire Rack (Matching image_99d3d0.png: Lay's/Oishi, Sauces, Refill Pouches, Sunlight/Cif/Comfort Jugs)
-      const redWireMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, metalness: 0.45, roughness: 0.35 });
-      const chromeWireMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.7, roughness: 0.25 });
-      const rx = 2.65, rz = 1.38;
-
-      // Red tubular posts + caster wheels
-      [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([dx, dz]) => {
-        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 1.62, 8), redWireMat);
-        post.position.set(rx + dx * 0.48, 0.98, rz + dz * 0.24);
-        hotzoneBeforeGroup.add(post);
-
-        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.025, 10), new THREE.MeshStandardMaterial({ color: 0x0f172a }));
-        wheel.rotation.z = Math.PI / 2;
-        wheel.position.set(rx + dx * 0.46, 0.175, rz + dz * 0.22);
-        hotzoneBeforeGroup.add(wheel);
-      });
-
-      const redShelves = [
-        { y: 0.23, type: 'jugs' },
-        { y: 0.63, type: 'pouches' },
-        { y: 1.02, type: 'condiments' },
-        { y: 1.40, type: 'snacks' }
-      ];
-
-      redShelves.forEach(sh => {
-        // Chrome wire basket tray + front guard rail
-        const board = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.02, 0.48), chromeWireMat);
-        board.position.set(rx, sh.y, rz);
-        const frontRail = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.06, 0.015), chromeWireMat);
-        frontRail.position.set(rx, sh.y + 0.04, rz + 0.24);
-        hotzoneBeforeGroup.add(board, frontRail);
-
-        if (sh.type === 'snacks') {
-          // Top Shelf: Puffed yellow Lay's bags (left), red/orange Oishi bags (center), green Oishi bag (right)
-          const snackTypes = ['lays', 'lays', 'oishi_red', 'oishi', 'oishi'];
-          for (let c = 0; c < snackTypes.length; c++) {
-            const bag = createSnackBag(snackTypes[c], 0.16, 0.24, 0.085);
-            bag.position.set(rx - 0.36 + c * 0.18, sh.y + 0.02, rz + 0.04);
-            bag.rotation.y = (c - 2) * 0.06;
-            hotzoneBeforeGroup.add(bag);
-          }
-        } else if (sh.type === 'condiments') {
-          // Second Shelf: Nam Ngu fish sauce, Chin-su chili sauce & soy sauce bottles
-          const condTypes = ['namngu', 'chinsu', 'soy', 'namngu', 'chinsu', 'soy', 'namngu'];
-          for (let c = 0; c < condTypes.length; c++) {
-            const bot = createCondimentBottle(condTypes[c]);
-            bot.position.set(rx - 0.38 + c * 0.125, sh.y + 0.015, rz + 0.04);
-            hotzoneBeforeGroup.add(bot);
-          }
-        } else if (sh.type === 'pouches') {
-          // Third Shelf: Sunlight / Comfort / Cif refill pouches
-          const pouchTypes = ['sunlight_refill', 'comfort_blue', 'comfort_pink', 'cif'];
-          for (let c = 0; c < pouchTypes.length; c++) {
-            const pouch = createRefillPouch(pouchTypes[c], 0.16, 0.22, 0.08);
-            pouch.position.set(rx - 0.33 + c * 0.21, sh.y + 0.015, rz + 0.04);
-            hotzoneBeforeGroup.add(pouch);
-          }
-        } else if (sh.type === 'jugs') {
-          // Bottom Shelf: Handled jugs of Sunlight, Cif & Comfort (pink & blue)
-          const jugTypes = ['sunlight', 'cif', 'comfort_pink', 'comfort_blue'];
-          for (let c = 0; c < jugTypes.length; c++) {
-            const jug = createDetergentJug(jugTypes[c], 0.18, 0.30, 0.12);
-            jug.position.set(rx - 0.33 + c * 0.21, sh.y + 0.015, rz + 0.05);
-            hotzoneBeforeGroup.add(jug);
-          }
-        }
-      });
-
-      // Two tiered stainless steel racks on left sidewalk matching image_9a4790.png
-      const racks = [
-        { x: -3.22, z: 1.48, w: 1.42, h: 0.92, d: 0.64, shelves: 2 },
-        { x: -1.82, z: 1.18, w: 1.45, h: 1.28, d: 0.64, shelves: 3 }
-      ];
-
-      racks.forEach((r, rIdx) => {
-        [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([dx, dz]) => {
-          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, r.h, 8), steelMat);
-          post.position.set(r.x + dx * (r.w / 2 - 0.02), 0.15 + r.h / 2, r.z + dz * (r.d / 2 - 0.02));
-          hotzoneBeforeGroup.add(post);
-
-          // Caster wheels under stainless steel racks
-          const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.024, 10), new THREE.MeshStandardMaterial({ color: 0x0f172a }));
-          wheel.rotation.z = Math.PI / 2;
-          wheel.position.set(r.x + dx * (r.w / 2 - 0.02), 0.165, r.z + dz * (r.d / 2 - 0.02));
-          hotzoneBeforeGroup.add(wheel);
-        });
-
-        for (let s = 0; s < r.shelves; s++) {
-          const sy = 0.26 + s * (r.h / r.shelves);
-          const tray = new THREE.Mesh(new THREE.BoxGeometry(r.w, 0.025, r.d), steelMat);
-          tray.position.set(r.x, sy, r.z);
-          tray.castShadow = true;
-          tray.receiveShadow = true;
-          hotzoneBeforeGroup.add(tray);
-
-          const cols = 8;
-          for (let c = 0; c < cols; c++) {
-            const px = r.x - r.w / 2 + 0.11 + c * ((r.w - 0.22) / (cols - 1));
-            if (rIdx === 1 && s === 2) {
-              // Top shelf: Neptune Cooking Oil (left) & Nam Ngu / Chin-su sauces (right)
-              if (c < 4) {
-                const b = createPetBottle('neptune', 0.058, 0.30);
-                b.position.set(px, sy + 0.012, r.z + 0.08);
-                hotzoneBeforeGroup.add(b);
-              } else {
-                const cond = createCondimentBottle(c % 2 === 0 ? 'chinsu' : 'namngu');
-                cond.position.set(px, sy + 0.012, r.z + 0.10);
-                hotzoneBeforeGroup.add(cond);
-              }
-            } else if (rIdx === 1 && s === 0) {
-              // Bottom shelf: Coca-Cola, Fanta, Sprite, LaVie bottles
-              const skus = ['coca', 'coca', 'fanta', 'fanta', 'sprite', 'sprite', 'lavie', 'lavie'];
-              const b = createPetBottle(skus[c % skus.length], 0.045, 0.25);
-              b.position.set(px, sy + 0.012, r.z + 0.12);
-              hotzoneBeforeGroup.add(b);
-            } else {
-              // Noodle packs & cup noodles (Hao Hao, 3 Mien, Omachi)
-              const variants = ['haohao_pink', 'bamien', 'omachi', 'haohao_pink'];
-              const packMat = new THREE.MeshStandardMaterial({ map: getNoodleTexture(variants[(c + s) % variants.length]), roughness: 0.4 });
-              const pack = new THREE.Mesh(new THREE.BoxGeometry(0.155, 0.16, 0.22), packMat);
-              pack.position.set(px, sy + 0.09, r.z + 0.08);
-              pack.castShadow = true;
-              hotzoneBeforeGroup.add(pack);
-            }
-          }
-        }
-      });
-
-      // Shrink-wrapped LaVie water bottle bundles on far left (2x2 stack matching image_9a4790.png)
-      for (let wy = 0; wy < 2; wy++) {
-        for (let wz = 0; wz < 2; wz++) {
-          const laviePack = new THREE.Mesh(
-            new THREE.BoxGeometry(0.46, 0.32, 0.34),
-            new THREE.MeshStandardMaterial({ map: getBottleLabelTexture('lavie'), transparent: true, opacity: 0.88, roughness: 0.2 })
-          );
-          laviePack.position.set(-4.12, 0.31 + wy * 0.32, 1.38 + wz * 0.35);
-          laviePack.castShadow = true;
-          hotzoneBeforeGroup.add(laviePack);
-        }
-      }
-
-      // Rice sacks & Ong Tho condensed milk tower behind red rack
-      const riceMat = new THREE.MeshStandardMaterial({ color: 0xd6bc9c, roughness: 0.9 });
-      for (let sy = 0; sy < 3; sy++) {
-        const sack = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.18, 0.42), riceMat);
-        sack.position.set(2.85, 1.85 + sy * 0.19, 0.72);
-        hotzoneBeforeGroup.add(sack);
-      }
-      for (let col = 0; col < 3; col++) {
-        for (let row = 0; row < 4; row++) {
-          const can = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.055, 0.055, 0.12, 12),
-            new THREE.MeshStandardMaterial({ map: getBottleLabelTexture('ongtho') })
-          );
-          can.position.set(2.1 + col * 0.13, 1.82 + row * 0.125, 0.75);
-          hotzoneBeforeGroup.add(can);
-        }
-      }
-
-      // Secondary detail props: parked motorbikes on outer flanks
-      addMotorbike(-4.95, 0.14, 2.55, 0.45, 0xdc2626);
-      addMotorbike(3.65, 0.14, 2.45, -0.35, 0x334155);
-
-      scene.add(hotzoneBeforeGroup);
-    }
-
-    function buildPfsHotzoneEquipment() {
-      hotzoneAfterGroup = new THREE.Group();
-      hotzoneAfterGroup.visible = false;
-
-      // A. PEPSI VSC GLASS-DOOR COOLER (Tủ Lạnh Chuyên Dụng) in Hot-zone <= 3m
-      const cooler = new THREE.Group();
-      const blueBody = new THREE.MeshStandardMaterial({ color: 0x004B93, roughness: 0.3, metalness: 0.2 });
-      const darkInterior = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5 });
-
-      const cabinet = new THREE.Mesh(new THREE.BoxGeometry(0.92, 2.02, 0.78), blueBody);
-      cabinet.position.set(0.85, 1.16, 1.35);
-      cabinet.castShadow = true;
-      cooler.add(cabinet);
-
-      const cavity = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.56, 0.08), darkInterior);
-      cavity.position.set(0.85, 1.05, 1.72);
-      cooler.add(cavity);
-
-      // Illuminated Cooler Header Sign
-      const headerMat = new THREE.MeshStandardMaterial({
-        map: getCoolerHeaderTexture(),
-        emissive: 0xffffff,
-        emissiveMap: getCoolerHeaderTexture(),
-        emissiveIntensity: 0.35
-      });
-      const header = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.28, 0.04), headerMat);
-      header.position.set(0.85, 1.98, 1.74);
-      cooler.add(header);
-
-      // 4 Shelves inside VSC Cooler (Purity & Full Charge: 100% SPVB Hero SKUs, 8 wide)
-      const coolerRows = ['pepsi', 'sting_red', 'teaplus', 'sevenup'];
-      coolerRows.forEach((sku, rIdx) => {
-        const sy = 0.42 + rIdx * 0.38;
-        const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.02, 0.5), new THREE.MeshStandardMaterial({ color: 0xe2e8f0 }));
-        shelf.position.set(0.85, sy, 1.5);
-        cooler.add(shelf);
-
-        for (let c = 0; c < 8; c++) {
-          const b = createPetBottle(sku, 0.036, 0.24);
-          b.position.set(0.52 + c * 0.092, sy + 0.01, 1.64);
-          cooler.add(b);
-        }
-      });
-
-      // Glass door reflection overlay
-      const doorGlass = new THREE.Mesh(
-        new THREE.BoxGeometry(0.82, 1.58, 0.02),
-        new THREE.MeshStandardMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.22, roughness: 0.05, metalness: 0.4 })
-      );
-      doorGlass.position.set(0.85, 1.05, 1.76);
-      cooler.add(doorGlass);
-
-      hotzoneAfterGroup.add(cooler);
-
-      // B. BRANDED CVS RACK (Đầu Kệ CVS Chuẩn 2026: >=36 facings, >=3 shelves, >=8 SS wide)
-      const cvs = new THREE.Group();
-      const navyFrame = new THREE.MeshStandardMaterial({ color: 0x0b2559, roughness: 0.35, metalness: 0.3 });
-
-      const rackBody = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.65, 0.52), navyFrame);
-      rackBody.position.set(1.95, 0.98, 1.38);
-      rackBody.castShadow = true;
-      cvs.add(rackBody);
-
-      const cvsHeaderMat = new THREE.MeshStandardMaterial({
-        map: getCvsHeaderTexture(),
-        emissive: 0xffffff,
-        emissiveMap: getCvsHeaderTexture(),
-        emissiveIntensity: 0.25
-      });
-      const cvsHeader = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.25, 0.04), cvsHeaderMat);
-      cvsHeader.position.set(1.95, 1.72, 1.64);
-      cvs.add(cvsHeader);
-
-      // 4 Full-Charge Shelves (4 shelves x 9 facings = 36 facings >= 36 standard)
-      const cvsSkus = ['pepsi', 'sevenup', 'sting_red', 'mirinda'];
-      cvsSkus.forEach((sku, sIdx) => {
-        const sy = 0.32 + sIdx * 0.33;
-        const tray = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.025, 0.46), new THREE.MeshStandardMaterial({ color: 0x38bdf8 }));
-        tray.position.set(1.95, sy, 1.44);
-        cvs.add(tray);
-
-        for (let c = 0; c < 9; c++) {
-          const item = createPetBottle(sku, 0.038, 0.22);
-          item.position.set(1.57 + c * 0.095, sy + 0.012, 1.56);
-          cvs.add(item);
-        }
-      });
-
-      hotzoneAfterGroup.add(cvs);
-
-      // Hot-Zone 3m Floor Indicator Ring
-      const hzPlane = new THREE.Mesh(
-        new THREE.PlaneGeometry(2.3, 1.15),
-        new THREE.MeshBasicMaterial({ color: 0x10b981, transparent: true, opacity: 0.22, side: THREE.DoubleSide })
-      );
-      hzPlane.rotation.x = -Math.PI / 2;
-      hzPlane.position.set(1.4, 0.145, 1.42);
-      hotzoneAfterGroup.add(hzPlane);
-
-      scene.add(hotzoneAfterGroup);
-    }
-
-    function buildMotorbikesAndProps() {
-      // Utility pole & electrical meter boxes on far right sidewalk
-      const pole = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.11, 0.14, 5.2, 12),
-        new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.9 })
-      );
-      pole.position.set(4.15, 2.6, 1.35);
-      pole.castShadow = true;
-      scene.add(pole);
-
-      const meterBox = new THREE.Mesh(
-        new THREE.BoxGeometry(0.32, 0.48, 0.24),
-        new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.6 })
-      );
-      meterBox.position.set(4.15, 2.35, 1.52);
-      scene.add(meterBox);
-    }
-
-    function addMotorbike(x, y, z, rotY, colorHex) {
-      const bike = new THREE.Group();
-      const tireMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.8 });
-      const bodyMat = new THREE.MeshStandardMaterial({ color: colorHex, metalness: 0.4, roughness: 0.3 });
-
-      const w1 = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.06, 8, 18), tireMat);
-      w1.position.set(-0.55, 0.3, 0);
-      const w2 = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.06, 8, 18), tireMat);
-      w2.position.set(0.55, 0.3, 0);
-
-      const frame = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.26, 0.24), bodyMat);
-      frame.position.set(0, 0.56, 0);
-      frame.castShadow = true;
-
-      const seat = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.12, 0.26), tireMat);
-      seat.position.set(-0.12, 0.74, 0);
-
-      const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.55, 8), new THREE.MeshStandardMaterial({ color: 0xcbd5e1 }));
-      handle.rotation.x = Math.PI / 2;
-      handle.position.set(0.45, 0.95, 0);
-
-      bike.add(w1, w2, frame, seat, handle);
-      bike.position.set(x, y, z);
-      bike.rotation.y = rotY;
-      scene.add(bike);
-    }
-    function setCameraPreset(key) {
-      const preset = CAMERA_PRESETS[key];
-      if (!preset) return;
-      camTargetPos.copy(preset.pos);
-      camTargetLook.copy(preset.look);
-      isTransitioningCam = true;
-
-      document.querySelectorAll('.cam-btn').forEach(btn => {
-        btn.className = 'cam-btn hover:bg-slate-200/80 text-slate-700 text-xs font-semibold px-3 py-1.5 rounded-xl transition-all cursor-pointer';
-      });
-      const activeBtn = document.getElementById('cam-' + key);
-      if (activeBtn) {
-        activeBtn.className = 'cam-btn bg-[#0066cc] text-white text-xs font-bold px-3 py-1.5 rounded-xl transition-all cursor-pointer shadow-xs';
-      }
-    }
-
-    function onResize() {
-      if (!camera || !renderer || !mountedEl) return;
-      const w = mountedEl.clientWidth, h = mountedEl.clientHeight;
-      if (!w || !h) return;
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
-    }
-    function animate() {
-      requestAnimationFrame(animate);
-      if (!mountedEl || mountedEl.offsetParent === null && getComputedStyle(mountedEl).position !== 'fixed') return; // ẩn thì không render
-      if (isTransitioningCam && camera && controls) {
-        camera.position.lerp(camTargetPos, 0.08);
-        controls.target.lerp(camTargetLook, 0.08);
-        if (camera.position.distanceTo(camTargetPos) < 0.03 && controls.target.distanceTo(camTargetLook) < 0.03) isTransitioningCam = false;
-      }
-      controls.update();
-      renderer.render(scene, camera);
-    }
-    function setAfter(installed) {
-      isPfsInstalled = !!installed;
-      if (hotzoneBeforeGroup) hotzoneBeforeGroup.visible = !isPfsInstalled;
-      if (hotzoneAfterGroup) hotzoneAfterGroup.visible = isPfsInstalled;
-    }
-    // Khung hình hẹp/dọc (cột câu hỏi, điện thoại) → lùi camera ra để vẫn thấy trọn khu vực
-    function setCameraFit(key) {
-      setCameraPreset(key);
-      const aspect = camera ? camera.aspect : 1.78;
-      const k = Math.min(1.6, Math.max(1, 1.45 / aspect));
-      if (k > 1) { const off = camTargetPos.clone().sub(camTargetLook).multiplyScalar(k); camTargetPos.copy(camTargetLook).add(off); }
-    }
-    window.PFSScene = {
-      mounted: () => !!mountedEl,
-      mount: (el, opts) => { if (!mountedEl) { init3DScene(el, opts); setCameraFit('corner'); camera.position.copy(camTargetPos); } },
-      setAfter, setCamera: setCameraFit, isAfter: () => isPfsInstalled,
-      presets: Object.keys(CAMERA_PRESETS)
-    };
+    controls.update(); renderer.render(scene, camera);
+  }
+  // Khung hẹp/dọc (cột câu hỏi, điện thoại) → lùi camera để thấy trọn khu vực
+  function setCamera(key) {
+    const p = PRESETS[key]; if (!p) return;
+    camTargetLook.fromArray(p.look); camTargetPos.fromArray(p.pos);
+    const k = Math.min(1.6, Math.max(1, 1.45 / (camera ? camera.aspect : 1.78)));
+    if (k > 1) camTargetPos.copy(camTargetLook).add(new T.Vector3().fromArray(p.pos).sub(camTargetLook).multiplyScalar(k));
+    transitioning = true;
+  }
+  function setAfter(v) { isAfter = !!v; beforeG.visible = !isAfter; afterG.visible = isAfter; }
+
+  window.PFSScene = {
+    mounted: () => !!mountedEl,
+    mount: (el, opts) => { if (mountedEl) return; init(el, opts); setCamera('corner'); camera.position.copy(camTargetPos); controls.target.copy(camTargetLook); },
+    setAfter, setCamera, isAfter: () => isAfter, presets: Object.keys(PRESETS)
+  };
 })();
