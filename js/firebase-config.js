@@ -1,10 +1,8 @@
-// ====== BƯỚC DUY NHẤT CẦN SỬA KHI DEPLOY ======
-// Dán cấu hình Web App từ Firebase Console (Project settings → Your apps → SDK setup → Config)
 export const firebaseConfig = {
-  apiKey: "DÁN_API_KEY",
-  authDomain: "TEN-PROJECT.firebaseapp.com",
-  projectId: "TEN-PROJECT",
-  storageBucket: "TEN-PROJECT.appspot.com",
-  messagingSenderId: "000000000000",
-  appId: "1:000000000000:web:xxxxxxxxxxxx"
+  apiKey: "AIzaSyDVOP1qfvwhicpkXEiPIWXIYxiC5ps5-_8",
+  authDomain: "spvb-picos.firebaseapp.com",
+  projectId: "spvb-picos",
+  storageBucket: "spvb-picos.firebasestorage.app",
+  messagingSenderId: "686052471701",
+  appId: "1:686052471701:web:c5e7fa7f7462f78f423c9c"
 };
